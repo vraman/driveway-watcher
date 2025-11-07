@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# macOS
+.DS_Store
+
+# Generated artifacts
+annotated_frame.jpg
+temp_vehicle.jpg
+tmp_crops/
+
+# Downloaded model weights (large files)
+model/*.pth
+yolov8n.pt
+
+# Test outputs
+2.3
+0.7
+app/models/*.pth
