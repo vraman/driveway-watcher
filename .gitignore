@@ -25,3 +25,11 @@ yolov8n.pt
 2.3
 0.7
 app/models/*.pth
+
+# Runtime files
+*.log
+*.pid
+nohup.out
+
+# Environment variables (contains sensitive credentials)
+.env

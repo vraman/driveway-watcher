@@ -47,9 +47,9 @@ DUMP_CROPS_DIR = "tmp_crops"  # optional: where LPR expects file path; create if
 os.makedirs(DUMP_CROPS_DIR, exist_ok=True)
 
 # Timeout configuration
-FIRST_RUN_TIMEOUT = 60.0  # Longer timeout for first-time model loading
-NORMAL_RUN_TIMEOUT = 20.0  # Shorter timeout after models are cached
-SCENE_DESC_CHECK_TIMEOUT = 5.0  # Timeout for checking if scene description is ready
+FIRST_RUN_TIMEOUT = 180.0  # Longer timeout for first-time model loading (3GB+ models can be slow)
+NORMAL_RUN_TIMEOUT = 60.0  # Timeout for normal inference (ensemble + LPR can be slow, especially on CPU)
+SCENE_DESC_CHECK_TIMEOUT = 10.0  # Timeout for checking if scene description is ready
 # ----------------------------------
 
 # Frame queue between GStreamer and YOLO worker
@@ -208,26 +208,33 @@ def yolo_worker():
             pil_crop = Image.fromarray(crop_rgb)
 
             # submit a function that handles both LPR and make/model in parallel per object
-            futures.append(obj_executor.submit(process_vehicle_object, i, det, pil_crop, (x1,y1,x2,y2)))
+            futures.append(obj_executor.submit(process_vehicle_object, i, det, pil_crop, (x1,y1,x2,y2), first_run))
 
         # optional: gather results (non-blocking)
         # Use longer timeout for first run (model loading), shorter after
         timeout = FIRST_RUN_TIMEOUT if first_run else NORMAL_RUN_TIMEOUT
         gather_start = time.time()
         completed_count = 0
-        for fut in concurrent.futures.as_completed(futures, timeout=timeout):
-            try:
-                res = fut.result(timeout=1.0)  # Quick timeout for already-completed futures
-                completed_count += 1
-                # handle res: e.g., annotate, save, fill form, etc.
-                handle_vehicle_result(res)
-            except concurrent.futures.TimeoutError:
-                gather_time = time.time() - gather_start
-                print(f"[YOLO Worker] Individual future timeout after {gather_time:.2f}s")
-                continue
-            except Exception as e:
-                print(f"[YOLO Worker] object processing error: {e}")
-        
+
+        try:
+            for fut in concurrent.futures.as_completed(futures, timeout=timeout):
+                try:
+                    res = fut.result(timeout=1.0)  # Quick timeout for already-completed futures
+                    completed_count += 1
+                    # handle res: e.g., annotate, save, fill form, etc.
+                    handle_vehicle_result(res)
+                except concurrent.futures.TimeoutError:
+                    gather_time = time.time() - gather_start
+                    print(f"[YOLO Worker] Individual future timeout after {gather_time:.2f}s")
+                    continue
+                except Exception as e:
+                    print(f"[YOLO Worker] object processing error: {e}")
+        except concurrent.futures.TimeoutError:
+            # Overall timeout - some futures didn't complete in time
+            gather_time = time.time() - gather_start
+            print(f"[YOLO Worker] ⚠️  Overall timeout after {gather_time:.2f}s - {completed_count}/{len(futures)} vehicles processed")
+            print(f"[YOLO Worker] {'First run' if first_run else 'Normal run'} - models may still be loading, will retry next frame")
+
         gather_time = time.time() - gather_start
         if completed_count < len(futures):
             print(f"[YOLO Worker] Completed {completed_count}/{len(futures)} futures in {gather_time:.2f}s")
@@ -236,7 +243,7 @@ def yolo_worker():
             # If all futures completed, mark first_run as False (models are loaded)
             if first_run:
                 first_run = False
-                print("[YOLO Worker] Models loaded, switching to faster timeouts")
+                print("[YOLO Worker] ✅ Models loaded, switching to faster timeouts")
         
         # Get scene description result (non-blocking, don't wait if it's slow)
         if scene_future is not None:
@@ -252,43 +259,56 @@ def yolo_worker():
     obj_executor.shutdown(wait=True)
 
 # ---- per-object processing function ----
-def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, bbox):
+def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, bbox, is_first_run: bool = False):
     """
     Runs in object thread pool. Does:
       - run LPR on crop
       - run make/model classifier
     returns aggregated result dict
     """
+    start_time = time.time()
     x1,y1,x2,y2 = bbox
+
     # run LPR and make/model in parallel if possible using nested executor (small)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        lpr_start = time.time()
         f_lpr = ex.submit(read_plate_crop, pil_crop)
+        mm_start = time.time()
         f_mm  = ex.submit(classify_vehicle, pil_crop)
 
         lpr_results = []
         mm_label = None
-        # Use longer timeout for first run, shorter after models are cached
-        # Note: We can't easily detect first run here, so use a conservative timeout
-        # that works for both cases (models will be cached after first use)
-        lpr_timeout = FIRST_RUN_TIMEOUT  # Will be fast after first call due to caching
-        mm_timeout = FIRST_RUN_TIMEOUT
-        
+
+        # Use appropriate timeout based on first run
+        lpr_timeout = FIRST_RUN_TIMEOUT if is_first_run else NORMAL_RUN_TIMEOUT
+        mm_timeout = FIRST_RUN_TIMEOUT if is_first_run else NORMAL_RUN_TIMEOUT
+
         try:
             lpr_results = f_lpr.result(timeout=lpr_timeout)
+            lpr_elapsed = time.time() - lpr_start
+            print(f"[Object {idx}] LPR completed in {lpr_elapsed:.2f}s")
         except concurrent.futures.TimeoutError:
-            print(f"[Object {idx}] LPR timeout after {lpr_timeout}s")
+            lpr_elapsed = time.time() - lpr_start
+            print(f"[Object {idx}] ⚠️  LPR timeout after {lpr_elapsed:.2f}s")
             lpr_results = []
         except Exception as e:
             print(f"[Object {idx}] LPR error: {e}")
             lpr_results = []
+
         try:
             mm_label = f_mm.result(timeout=mm_timeout)
+            mm_elapsed = time.time() - mm_start
+            print(f"[Object {idx}] Make/model completed in {mm_elapsed:.2f}s")
         except concurrent.futures.TimeoutError:
-            print(f"[Object {idx}] Make/model timeout after {mm_timeout}s")
+            mm_elapsed = time.time() - mm_start
+            print(f"[Object {idx}] ⚠️  Make/model timeout after {mm_elapsed:.2f}s")
             mm_label = "unknown"
         except Exception as e:
             print(f"[Object {idx}] Make/model error: {e}")
             mm_label = "unknown"
+
+    total_elapsed = time.time() - start_time
+    print(f"[Object {idx}] Total processing time: {total_elapsed:.2f}s")
 
     return {
         "index": idx,

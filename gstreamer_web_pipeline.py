@@ -21,11 +21,15 @@ import sys
 
 from app.camera import get_camera_stream
 from app.yolo import detect_objects
+from app.tracker import track_objects, VehicleResultCache
 from app.polygon import is_over_driveway, driveway_poly
 from app.lpr import read_plate
 from app.make_model import classify_vehicle
 from app.scene import describe_scene_gemma
 from app.frame_annotator import FrameAnnotator
+from app.parking_detector import ParkingDetector
+from app.email_notifier import EmailNotifier
+from app.sf311_submitter import SF311Submitter
 
 # Import web server components
 import web_server
@@ -40,8 +44,9 @@ TARGET_FPS = 5.0              # throttle to ~5 FPS
 DEVICE = "mps" if (hasattr(__import__("torch"), "backends") and __import__("torch").backends.mps.is_available()) else "cpu"
 YOLO_WORKER_COUNT = 1         # YOLO inference threads (typically 1)
 MAX_OBJ_WORKERS = 4           # parallel workers for per-object tasks (LPR + make/model)
-ENABLE_SCENE_DESCRIPTION = True  # Set to False to disable scene description (major speedup)
-SCENE_DESCRIPTION_INTERVAL = 5  # Run scene description every N frames
+ENABLE_SCENE_DESCRIPTION = True   # Gemma classifies parking status
+SCENE_DESCRIPTION_INTERVAL = 5    # Run scene description every N frames
+ENABLE_PARKING_DETECTION = True   # Enable parking detection with Gemma classification
 DUMP_CROPS_DIR = "tmp_crops"
 os.makedirs(DUMP_CROPS_DIR, exist_ok=True)
 
@@ -53,6 +58,10 @@ SCENE_DESC_CHECK_TIMEOUT = 10.0
 # Web server configuration
 WEB_SERVER_PORT = 5000
 WEB_SERVER_HOST = "0.0.0.0"
+
+# Tracking configuration
+ENABLE_TRACKING = True            # Use object tracking for persistent IDs
+CACHE_EXPIRY_SECONDS = 30.0       # How long to keep cached vehicle results
 # ----------------------------------
 
 # Frame queue between GStreamer and YOLO worker
@@ -136,6 +145,41 @@ def yolo_worker():
 
     frame_count = 0
     first_run = True
+    scene_description = None  # Cache scene description across frames
+
+    # Initialize vehicle result cache for tracking
+    vehicle_cache = VehicleResultCache(expiry_seconds=CACHE_EXPIRY_SECONDS)
+
+    # Initialize email notifier (reads config from environment)
+    email_notifier = EmailNotifier(
+        cooldown_seconds=300.0  # 5 minutes between emails for same vehicle
+    )
+
+    # Initialize SF311 submitter (reads config from environment)
+    sf311_enabled = os.getenv('SF311_ENABLED', 'false').lower() == 'true'
+    sf311_submitter = None
+    if sf311_enabled:
+        sf311_submitter = SF311Submitter(
+            address=os.getenv('SF311_ADDRESS', ''),
+            cross_street=os.getenv('SF311_CROSS_STREET'),
+            neighborhood=os.getenv('SF311_NEIGHBORHOOD'),
+            contact_name=os.getenv('SF311_CONTACT_NAME'),
+            contact_email=os.getenv('SF311_CONTACT_EMAIL'),
+            cooldown_seconds=300.0,  # 5 minutes between reports for same vehicle
+            headless=os.getenv('SF311_HEADLESS', 'true').lower() == 'true',
+        )
+
+    # Initialize parking detector
+    parking_detector = ParkingDetector(
+        motion_threshold=100.0,        # pixels^2 variance (higher = stricter)
+        speed_threshold=20.0,          # pixels/second (higher = stricter)
+        stationary_duration=3.0,       # seconds to confirm parking
+        min_tracking_duration=2.0,     # minimum tracking before checking
+        gemma_weight=0.4,              # 40% weight for Gemma's classification
+        hysteresis_factor=2.0,         # 2x thresholds required to unpark
+        email_notifier=email_notifier,  # Pass email notifier for driveway alerts
+        sf311_submitter=sf311_submitter  # Pass SF311 submitter for automated reporting
+    ) if ENABLE_PARKING_DETECTION else None
 
     while not terminate.is_set():
         try:
@@ -148,49 +192,99 @@ def yolo_worker():
             continue
         last_ts = now
 
-        # Run YOLO detection
+        # Run YOLO detection/tracking (only vehicles)
         print(f"[YOLO Worker] Processing frame {frame.shape}")
-        detections = detect_objects(frame)
-        print(f"[YOLO Worker] Found {len(detections)} detections")
+        if ENABLE_TRACKING:
+            # Track only vehicles: car=2, motorcycle=3, bus=5, truck=7
+            detections = track_objects(frame, persist=True, classes=[2, 3, 5, 7])
+            print(f"[YOLO Worker] Found {len(detections)} vehicle tracks")
+        else:
+            detections = detect_objects(frame)
+            vehicle_detections = [d for d in detections if d.get("cls_name") in ("car","truck","bus","motorbike")]
+            detections = vehicle_detections
+            print(f"[YOLO Worker] Found {len(detections)} vehicles")
 
-        vehicle_detections = [d for d in detections if d.get("cls_name") in ("car","truck","bus","motorbike")]
+        vehicle_detections = detections  # All detections are vehicles when tracking
 
-        # Scene description (optional)
+        # Scene description with parking classification (optional)
         scene_future = None
-        scene_description = None
         if ENABLE_SCENE_DESCRIPTION and (frame_count % SCENE_DESCRIPTION_INTERVAL == 0):
-            yolo_summary = []
-            for obj in detections:
-                cls_name = obj['cls_name']
-                bbox = obj['bbox']
-                x1, y1, x2, y2 = map(int, bbox)
-                yolo_summary.append(f"{cls_name} at [{x1},{y1},{x2},{y2}]")
+            if vehicle_detections:
+                # Build prompt for Gemma to classify parking status
+                vehicle_info = []
+                for i, obj in enumerate(vehicle_detections):
+                    cls_name = obj['cls_name']
+                    track_id = obj.get('track_id', 'unknown')
+                    bbox = obj['bbox']
+                    x1, y1, x2, y2 = map(int, bbox)
 
-            if yolo_summary:
+                    # Get current state from parking detector
+                    current_state = 'MOVING'  # default
+                    if parking_detector and track_id in parking_detector.tracks:
+                        current_state = parking_detector.tracks[track_id].state
+
+                    vehicle_info.append(f"Vehicle #{track_id} ({cls_name}) at [{x1},{y1},{x2},{y2}] - motion analysis suggests: {current_state}")
+
                 scene_prompt = (
-                    "You are a scene description assistant. "
-                    "Pay attention to vehicles, people, and environment. "
-                    "Here are the detected objects:\n" +
-                    "\n".join(yolo_summary) +
-                    "\nDescribe the scene based on these objects in a clear and structured manner."
+                    "Analyze this image and verify/correct each vehicle's parking status.\n\n"
+                    "Detected vehicles with motion-based state estimates:\n" +
+                    "\n".join(vehicle_info) + "\n\n"
+                    "For each vehicle, based on what you SEE in the image:\n"
+                    "- If the motion analysis is correct, keep the same state\n"
+                    "- If you see visual evidence that contradicts it, change the state\n\n"
+                    "States:\n"
+                    "- PARKED: Completely stationary, positioned in a parking spot or driveway\n"
+                    "- PARKING: In the process of parking (slowing down, maneuvering into position)\n"
+                    "- MOVING: In motion, driving, or traveling\n\n"
+                    "Only change the state if you have clear visual evidence. When in doubt, keep the motion analysis state.\n\n"
+                    "Respond in this exact format:\n"
+                    "Vehicle #<id>: PARKED/PARKING/MOVING (brief reason for keeping or changing state)\n"
+                    "Scene: <overall scene description>"
                 )
             else:
-                scene_prompt = "Describe the scene in the image. There are no detected objects."
+                scene_prompt = "Describe the scene. Are there any parked vehicles visible?"
 
             scene_future = obj_executor.submit(describe_scene_gemma, frame, scene_prompt)
 
         frame_count += 1
 
+        # Cleanup expired cache entries periodically
+        if frame_count % 100 == 0:
+            vehicle_cache.cleanup_expired()
+
         # Process each vehicle
         futures = []
         vehicle_results = []
+        track_id_to_index = {}  # Map track_id -> result index for updating cache
+
         for i, det in enumerate(vehicle_detections):
             x1, y1, x2, y2 = map(int, det["bbox"])
+            track_id = det.get("track_id")
+
+            # Check if we have cached results for this track ID
+            if ENABLE_TRACKING and track_id is not None:
+                cached_result = vehicle_cache.get(track_id)
+                if cached_result is not None:
+                    # Use cached results
+                    print(f"[Vehicle {i}] Using cached results for track_id={track_id}")
+                    vehicle_results.append({
+                        "index": i,
+                        "bbox": (x1, y1, x2, y2),
+                        "detection": det,
+                        "make_model": cached_result.get("make_model", "unknown"),
+                        "lpr": cached_result.get("lpr", [])
+                    })
+                    continue
+
+            # Need to process this vehicle
+            print(f"[Vehicle {i}] No cached results for track_id={track_id}, will process")
             crop_bgr = frame[y1:y2, x1:x2].copy()
             crop_rgb = crop_bgr[..., ::-1]
             pil_crop = Image.fromarray(crop_rgb)
 
             futures.append(obj_executor.submit(process_vehicle_object, i, det, pil_crop, (x1,y1,x2,y2), first_run))
+            if track_id is not None:
+                track_id_to_index[track_id] = i
 
         # Gather results
         timeout = FIRST_RUN_TIMEOUT if first_run else NORMAL_RUN_TIMEOUT
@@ -203,6 +297,18 @@ def yolo_worker():
                     res = fut.result(timeout=1.0)
                     completed_count += 1
                     vehicle_results.append(res)
+
+                    # Cache results for tracked vehicles
+                    if ENABLE_TRACKING:
+                        det = res.get("detection", {})
+                        track_id = det.get("track_id")
+                        if track_id is not None:
+                            vehicle_cache.set(track_id, {
+                                "make_model": res.get("make_model", "unknown"),
+                                "lpr": res.get("lpr", [])
+                            })
+                            print(f"[Cache] Stored results for track_id={track_id}")
+
                 except concurrent.futures.TimeoutError:
                     gather_time = time.time() - gather_start
                     print(f"[YOLO Worker] Individual future timeout after {gather_time:.2f}s")
@@ -222,15 +328,25 @@ def yolo_worker():
                 first_run = False
                 print("[YOLO Worker] ✅ Models loaded, switching to faster timeouts")
 
-        # Get scene description if available
+        # Get scene description if available (updates cached description)
         if scene_future is not None:
             try:
-                scene_description = scene_future.result(timeout=SCENE_DESC_CHECK_TIMEOUT)
-                print(f"[Scene] Description: {scene_description}")
+                new_description = scene_future.result(timeout=SCENE_DESC_CHECK_TIMEOUT)
+                if new_description:
+                    scene_description = new_description  # Update cache
+                    print(f"[Scene] Description updated: {scene_description[:100]}...")
             except concurrent.futures.TimeoutError:
-                print(f"[Scene] Description still processing (non-blocking)")
+                print(f"[Scene] Description still processing (non-blocking, using cached)")
             except Exception as e:
                 print(f"[Scene] Description error: {e}")
+
+        # Update parking detector
+        parking_status = None
+        if parking_detector is not None:
+            parking_status = parking_detector.update(detections, scene_description, frame, vehicle_results)
+            if parking_status['newly_parked']:
+                for event in parking_status['newly_parked']:
+                    print(f"[Parking] 🅿️  NEW: Vehicle #{event['track_id']} parked")
 
         # Annotate frame with all detection results
         annotated_frame = annotator.annotate_frame(
@@ -238,7 +354,8 @@ def yolo_worker():
             detections=detections,
             vehicle_results=vehicle_results,
             scene_description=scene_description,
-            driveway_poly=driveway_poly
+            driveway_poly=driveway_poly,
+            parking_status=parking_status
         )
 
         # Push annotated frame to web server queue
@@ -259,12 +376,17 @@ def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, 
     """Run LPR and make/model classifier on vehicle crop."""
     start_time = time.time()
     x1,y1,x2,y2 = bbox
+    track_id = det.get('track_id', 'unknown')
+
+    print(f"[Object {idx}] Starting processing for track_id={track_id}, first_run={is_first_run}")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         lpr_start = time.time()
         f_lpr = ex.submit(read_plate_crop, pil_crop)
+        print(f"[Object {idx}] LPR task submitted")
         mm_start = time.time()
         f_mm  = ex.submit(classify_vehicle, pil_crop)
+        print(f"[Object {idx}] Make/model task submitted")
 
         lpr_results = []
         mm_label = None
@@ -272,25 +394,27 @@ def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, 
         lpr_timeout = FIRST_RUN_TIMEOUT if is_first_run else NORMAL_RUN_TIMEOUT
         mm_timeout = FIRST_RUN_TIMEOUT if is_first_run else NORMAL_RUN_TIMEOUT
 
+        print(f"[Object {idx}] Waiting for LPR (timeout={lpr_timeout:.0f}s)...")
         try:
             lpr_results = f_lpr.result(timeout=lpr_timeout)
             lpr_elapsed = time.time() - lpr_start
             print(f"[Object {idx}] LPR completed in {lpr_elapsed:.2f}s")
         except concurrent.futures.TimeoutError:
             lpr_elapsed = time.time() - lpr_start
-            print(f"[Object {idx}] ⚠️  LPR timeout after {lpr_elapsed:.2f}s")
+            print(f"[Object {idx}] ⚠️  LPR timeout after {lpr_elapsed:.2f}s (track_id={track_id})")
             lpr_results = []
         except Exception as e:
             print(f"[Object {idx}] LPR error: {e}")
             lpr_results = []
 
+        print(f"[Object {idx}] Waiting for make/model (timeout={mm_timeout:.0f}s)...")
         try:
             mm_label = f_mm.result(timeout=mm_timeout)
             mm_elapsed = time.time() - mm_start
             print(f"[Object {idx}] Make/model completed in {mm_elapsed:.2f}s")
         except concurrent.futures.TimeoutError:
             mm_elapsed = time.time() - mm_start
-            print(f"[Object {idx}] ⚠️  Make/model timeout after {mm_elapsed:.2f}s")
+            print(f"[Object {idx}] ⚠️  Make/model timeout after {mm_elapsed:.2f}s (track_id={track_id})")
             mm_label = "unknown"
         except Exception as e:
             print(f"[Object {idx}] Make/model error: {e}")
