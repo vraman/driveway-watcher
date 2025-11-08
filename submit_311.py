@@ -24,11 +24,10 @@ def main() -> None:
         raise SystemExit(f"Image not found: {image_path}")
 
     submit_311_report(
-        address="123 Example St",
+        street_address=args.address,
         plate_text=args.plate,
         make_model_label=args.vehicle,
         image_path=image_path,
-        street_address=args.address,
         cross_street=args.cross,
         neighborhood=args.neighborhood,
         description=None,

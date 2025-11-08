@@ -11,7 +11,9 @@ class FrameAnnotator:
 
     def __init__(self):
         # Colors (BGR format for OpenCV)
-        self.BBOX_COLOR = (0, 255, 0)      # Green for vehicles
+        self.BBOX_COLOR = (0, 255, 0)      # Green for moving vehicles
+        self.PARKING_COLOR = (0, 165, 255)  # Orange for parking vehicles
+        self.PARKED_COLOR = (0, 0, 255)    # Red for parked vehicles
         self.PLATE_COLOR = (0, 255, 255)   # Yellow for plates
         self.TEXT_BG_COLOR = (0, 0, 0)     # Black background for text
         self.TEXT_COLOR = (255, 255, 255)  # White text
@@ -19,6 +21,8 @@ class FrameAnnotator:
         # Styling
         self.BBOX_THICKNESS = 2
         self.PLATE_THICKNESS = 2
+        self.PARKING_THICKNESS = 3         # Thicker for parking vehicles
+        self.PARKED_THICKNESS = 3          # Thicker for parked vehicles
         self.FONT = cv2.FONT_HERSHEY_SIMPLEX
         self.FONT_SCALE = 0.6
         self.TEXT_THICKNESS = 2
@@ -67,21 +71,29 @@ class FrameAnnotator:
                        detections: List[Dict[str, Any]],
                        vehicle_results: List[Dict[str, Any]] = None,
                        scene_description: str = None,
-                       driveway_poly: Any = None) -> np.ndarray:
+                       driveway_poly: Any = None,
+                       parking_status: Dict[str, Any] = None) -> np.ndarray:
         """
         Annotate a frame with all detection information.
 
         Args:
             frame: BGR numpy array
-            detections: List of YOLO detections with bbox, cls_name, confidence
+            detections: List of YOLO detections with bbox, cls_name, confidence, track_id
             vehicle_results: List of dicts with make_model, lpr results
             scene_description: Optional scene description text
             driveway_poly: Optional Shapely polygon for driveway zone
+            parking_status: Optional parking detection status
 
         Returns:
             Annotated frame (BGR numpy array)
         """
         annotated = frame.copy()
+
+        # Build dict of track_id -> state for easy lookup
+        track_states = {}
+        if parking_status and parking_status.get('currently_parked'):
+            for p in parking_status['currently_parked']:
+                track_states[p['track_id']] = p.get('state', 'PARKED')
 
         # Draw driveway polygon if provided
         if driveway_poly is not None:
@@ -95,16 +107,40 @@ class FrameAnnotator:
             bbox = det['bbox']
             cls_name = det['cls_name']
             confidence = det.get('confidence', 1.0)
+            track_id = det.get('track_id')
 
             x1, y1, x2, y2 = map(int, bbox)
 
-            # Draw bounding box
-            cv2.rectangle(annotated, (x1, y1), (x2, y2),
-                         self.BBOX_COLOR, self.BBOX_THICKNESS)
+            # Get vehicle state (MOVING, PARKING, or PARKED)
+            state = track_states.get(track_id, 'MOVING') if track_id is not None else 'MOVING'
 
-            # Draw class label with confidence
-            label = f"{cls_name} {confidence:.2f}"
-            self.draw_text_with_background(annotated, label, (x1, y1 - 5))
+            # Choose color and thickness based on state
+            if state == 'PARKED':
+                box_color = self.PARKED_COLOR
+                box_thickness = self.PARKED_THICKNESS
+                label_bg = self.PARKED_COLOR
+                state_indicator = " 🅿️ PARKED"
+            elif state == 'PARKING':
+                box_color = self.PARKING_COLOR
+                box_thickness = self.PARKING_THICKNESS
+                label_bg = self.PARKING_COLOR
+                state_indicator = " 🚗 PARKING"
+            else:  # MOVING
+                box_color = self.BBOX_COLOR
+                box_thickness = self.BBOX_THICKNESS
+                label_bg = None
+                state_indicator = ""
+
+            # Draw bounding box
+            cv2.rectangle(annotated, (x1, y1), (x2, y2), box_color, box_thickness)
+
+            # Draw class label with confidence and track ID
+            if track_id is not None:
+                label = f"{cls_name} #{track_id} {confidence:.2f}{state_indicator}"
+            else:
+                label = f"{cls_name} {confidence:.2f}"
+
+            self.draw_text_with_background(annotated, label, (x1, y1 - 5), bg_color=label_bg)
 
         # Draw vehicle-specific results (make/model, plates)
         if vehicle_results:
@@ -179,5 +215,40 @@ class FrameAnnotator:
                     bg_color=(50, 50, 50)  # Dark gray background
                 )
                 y_offset += 35
+
+        # Draw parking status at bottom right
+        if parking_status and parking_status.get('currently_parked'):
+            # Count by state
+            parked_count = sum(1 for p in parking_status['currently_parked'] if p.get('state') == 'PARKED')
+            parking_count = sum(1 for p in parking_status['currently_parked'] if p.get('state') == 'PARKING')
+
+            if parked_count > 0 or parking_count > 0:
+                status_parts = []
+                if parking_count > 0:
+                    status_parts.append(f"🚗 {parking_count} PARKING")
+                if parked_count > 0:
+                    status_parts.append(f"🅿️  {parked_count} PARKED")
+
+                parking_text = " | ".join(status_parts)
+
+                # Get text size to position from right
+                (text_width, text_height), baseline = cv2.getTextSize(
+                    parking_text, self.FONT, 0.7, self.TEXT_THICKNESS
+                )
+
+                # Position at bottom right
+                frame_height, frame_width = frame.shape[:2]
+                x_pos = frame_width - text_width - 20
+                y_pos = frame_height - 20
+
+                # Use orange if any parking, red if only parked
+                bg_color = self.PARKING_COLOR if parking_count > 0 else self.PARKED_COLOR
+
+                self.draw_text_with_background(
+                    annotated, parking_text, (x_pos, y_pos),
+                    font_scale=0.7,
+                    bg_color=bg_color,
+                    text_color=self.TEXT_COLOR
+                )
 
         return annotated

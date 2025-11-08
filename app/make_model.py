@@ -50,7 +50,17 @@ def build_model(model_path, num_classes, device):
     return model
 
 def setup_environment():
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    # Check for CUDA, then MPS (Apple Silicon), then fall back to CPU
+    if torch.cuda.is_available():
+        device = torch.device('cuda')
+        print("Using CUDA for vehicle classification")
+    elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+        device = torch.device('mps')
+        print("Using MPS (Apple Silicon) for vehicle classification")
+    else:
+        device = torch.device('cpu')
+        print("Using CPU for vehicle classification (this may be slow)")
+
     submission_df = pd.read_csv("class_list.csv")
     class_names = submission_df.columns.tolist()
     return device, class_names

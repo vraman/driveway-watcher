@@ -1,5 +1,23 @@
 # Web UI Installation & Quick Start Guide
 
+## ⚡ Quick Commands
+
+```bash
+# Start pipeline
+./start_web.sh
+
+# Restart pipeline
+pkill -f gstreamer_web_pipeline.py && sleep 3 && nohup ./start_web.sh > web_pipeline.log 2>&1 & echo $! > web_pipeline.pid
+
+# View logs
+tail -f web_pipeline.log
+
+# Check status
+ps aux | grep gstreamer_web_pipeline | grep -v grep
+```
+
+---
+
 ## 🚀 Quick Start (3 Steps)
 
 ### Step 1: Install Flask
@@ -100,8 +118,30 @@ python test_web_ui.py
 
 ### Running
 
+#### Quick Start (Direct)
 ```bash
 python gstreamer_web_pipeline.py
+```
+
+#### Production Mode (Background with Logging)
+```bash
+# Using helper script (recommended)
+./start_web.sh
+
+# Or manually with logging:
+nohup ./start_web.sh > web_pipeline.log 2>&1 & echo $! > web_pipeline.pid
+
+# View logs:
+tail -f web_pipeline.log
+
+# Check if running:
+ps aux | grep gstreamer_web_pipeline | grep -v grep
+```
+
+#### Restarting the Pipeline
+```bash
+# Quick restart:
+pkill -f gstreamer_web_pipeline.py && sleep 3 && nohup ./start_web.sh > web_pipeline.log 2>&1 & echo $! > web_pipeline.pid
 ```
 
 **Expected Output:**
