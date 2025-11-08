@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Driveway Vision - Real-time Detection</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: #fff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .subtitle {
+            font-size: 1.1rem;
+            opacity: 0.9;
+        }
+
+        .main-content {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 20px;
+        }
+
+        @media (min-width: 1200px) {
+            .main-content {
+                grid-template-columns: 3fr 1fr;
+            }
+        }
+
+        .video-container {
+            background: #fff;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+
+        .video-header {
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            padding: 15px 20px;
+            font-weight: 600;
+            font-size: 1.1rem;
+        }
+
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            padding-bottom: 56.25%; /* 16:9 aspect ratio */
+            background: #000;
+        }
+
+        #video-stream {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .status-indicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #10b981;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .stats-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .stats-card {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        .stats-card h2 {
+            font-size: 1.3rem;
+            margin-bottom: 15px;
+            border-bottom: 2px solid rgba(255, 255, 255, 0.3);
+            padding-bottom: 10px;
+        }
+
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .stat-item:last-child {
+            border-bottom: none;
+        }
+
+        .stat-label {
+            font-size: 0.95rem;
+            opacity: 0.9;
+        }
+
+        .stat-value {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: #10b981;
+        }
+
+        .info-card {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        .info-card h3 {
+            font-size: 1.1rem;
+            margin-bottom: 10px;
+        }
+
+        .info-card ul {
+            list-style: none;
+            padding-left: 0;
+        }
+
+        .info-card li {
+            padding: 8px 0;
+            padding-left: 20px;
+            position: relative;
+            opacity: 0.9;
+            font-size: 0.95rem;
+        }
+
+        .info-card li:before {
+            content: "•";
+            position: absolute;
+            left: 5px;
+            color: #10b981;
+            font-weight: bold;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            font-size: 1.1rem;
+            opacity: 0.7;
+        }
+
+        footer {
+            text-align: center;
+            margin-top: 40px;
+            opacity: 0.7;
+            font-size: 0.9rem;
+        }
+
+        .error-message {
+            background: rgba(239, 68, 68, 0.2);
+            border: 1px solid rgba(239, 68, 68, 0.5);
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 10px;
+            display: none;
+        }
+
+        .error-message.show {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🚗 Driveway Vision</h1>
+            <p class="subtitle">Real-time Vehicle Detection & Scene Analysis</p>
+        </header>
+
+        <div class="main-content">
+            <!-- Video Stream Section -->
+            <div class="video-container">
+                <div class="video-header">
+                    📹 Live Camera Feed
+                </div>
+                <div class="video-wrapper">
+                    <img id="video-stream" src="/video_feed" alt="Loading video stream..." />
+                    <div class="status-indicator">
+                        <div class="status-dot"></div>
+                        <span>LIVE</span>
+                    </div>
+                </div>
+                <div class="error-message" id="error-message">
+                    ⚠️ Unable to load video stream. Make sure the GStreamer pipeline is running.
+                </div>
+            </div>
+
+            <!-- Stats & Info Panel -->
+            <div class="stats-panel">
+                <!-- Live Stats -->
+                <div class="stats-card">
+                    <h2>📊 Live Statistics</h2>
+                    <div class="stat-item">
+                        <span class="stat-label">Stream FPS</span>
+                        <span class="stat-value" id="fps">--</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Frames Served</span>
+                        <span class="stat-value" id="frames">--</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Uptime</span>
+                        <span class="stat-value" id="uptime">--</span>
+                    </div>
+                </div>
+
+                <!-- Detection Info -->
+                <div class="info-card">
+                    <h3>🎯 Active Features</h3>
+                    <ul>
+                        <li>YOLO v8 Object Detection</li>
+                        <li>License Plate Recognition</li>
+                        <li>Vehicle Make/Model Classification</li>
+                        <li>Gemma 3 Scene Description</li>
+                        <li>Driveway Zone Monitoring</li>
+                    </ul>
+                </div>
+
+                <!-- Legend -->
+                <div class="info-card">
+                    <h3>🏷️ Overlay Legend</h3>
+                    <ul>
+                        <li><span style="color: #10b981;">Green boxes</span> - Detected objects</li>
+                        <li><span style="color: #3b82f6;">Blue labels</span> - Vehicle make/model</li>
+                        <li><span style="color: #fbbf24;">Yellow boxes</span> - License plates</li>
+                        <li><span style="color: #9ca3af;">Gray text</span> - Scene description</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <footer>
+            <p>Powered by GStreamer, OpenCV, YOLO v8, and Gemma 3 | Built with Flask</p>
+        </footer>
+    </div>
+
+    <script>
+        // Stats update interval
+        const startTime = Date.now();
+        const statsUpdateInterval = 1000; // 1 second
+
+        // Video stream error handling
+        const videoStream = document.getElementById('video-stream');
+        const errorMessage = document.getElementById('error-message');
+
+        videoStream.onerror = function() {
+            console.error('Video stream error');
+            errorMessage.classList.add('show');
+        };
+
+        videoStream.onload = function() {
+            errorMessage.classList.remove('show');
+        };
+
+        // Update stats periodically
+        async function updateStats() {
+            try {
+                const response = await fetch('/stats');
+                const data = await response.json();
+
+                // Update FPS
+                document.getElementById('fps').textContent = data.fps.toFixed(1);
+
+                // Update frames served
+                document.getElementById('frames').textContent = data.frames_served.toLocaleString();
+
+                // Calculate and update uptime
+                const uptimeSeconds = Math.floor((Date.now() - startTime) / 1000);
+                const hours = Math.floor(uptimeSeconds / 3600);
+                const minutes = Math.floor((uptimeSeconds % 3600) / 60);
+                const seconds = uptimeSeconds % 60;
+                const uptimeStr = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                document.getElementById('uptime').textContent = uptimeStr;
+
+            } catch (error) {
+                console.error('Error fetching stats:', error);
+                document.getElementById('fps').textContent = '--';
+                document.getElementById('frames').textContent = '--';
+            }
+        }
+
+        // Start stats updates
+        updateStats(); // Initial update
+        setInterval(updateStats, statsUpdateInterval);
+
+        // Log when page loads
+        console.log('Driveway Vision Web Interface Loaded');
+        console.log('Waiting for video stream...');
+    </script>
+</body>
+</html>
