@@ -2,8 +2,47 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
     <title>Driveway Vision - Real-time Detection</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="/static/manifest.json">
+
+    <!-- Theme Color -->
+    <meta name="theme-color" content="#667eea">
+    <meta name="background-color" content="#667eea">
+
+    <!-- iOS Specific Meta Tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Driveway Vision">
+
+    <!-- iOS Icons -->
+    <link rel="apple-touch-icon" href="/static/icons/icon-152.png">
+    <link rel="apple-touch-icon" sizes="72x72" href="/static/icons/icon-72.png">
+    <link rel="apple-touch-icon" sizes="96x96" href="/static/icons/icon-96.png">
+    <link rel="apple-touch-icon" sizes="128x128" href="/static/icons/icon-128.png">
+    <link rel="apple-touch-icon" sizes="144x144" href="/static/icons/icon-144.png">
+    <link rel="apple-touch-icon" sizes="152x152" href="/static/icons/icon-152.png">
+    <link rel="apple-touch-icon" sizes="192x192" href="/static/icons/icon-192.png">
+    <link rel="apple-touch-icon" sizes="384x384" href="/static/icons/icon-384.png">
+    <link rel="apple-touch-icon" sizes="512x512" href="/static/icons/icon-512.png">
+
+    <!-- Standard Favicons -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+    <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png">
+
+    <!-- iOS Splash Screens (optional, can be added later) -->
+    <meta name="apple-mobile-web-app-title" content="Driveway Vision">
+
+    <!-- SEO Meta Tags -->
+    <meta name="description" content="Real-time vehicle detection and driveway monitoring with AI-powered scene analysis">
+    <meta name="keywords" content="vehicle detection, driveway monitoring, AI, computer vision, security">
+    <meta name="author" content="Driveway Vision">
+
+    <!-- Mobile-Responsive CSS -->
+    <link rel="stylesheet" href="/static/css/mobile.css">
+
     <style>
         * {
             margin: 0;
@@ -289,6 +328,28 @@
         </footer>
     </div>
 
+    <!-- PWA Install Banner -->
+    <div class="install-banner" id="install-banner">
+        <div class="install-banner-content">
+            <div class="install-banner-text">
+                <h3>📱 Install Driveway Vision</h3>
+                <p>Add to your home screen for quick access and offline support</p>
+            </div>
+            <div class="install-banner-buttons">
+                <button class="install-btn" id="install-btn">Install</button>
+                <button class="dismiss-btn" id="dismiss-btn">Not Now</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Offline Indicator -->
+    <div class="offline-indicator" id="offline-indicator">
+        ⚠️ No internet connection - Some features may be limited
+    </div>
+
+    <!-- Pull to Refresh Indicator -->
+    <div class="pull-to-refresh" id="pull-to-refresh">Pull to refresh...</div>
+
     <script>
         // Stats update interval
         const startTime = Date.now();
@@ -342,5 +403,8 @@
         console.log('Driveway Vision Web Interface Loaded');
         console.log('Waiting for video stream...');
     </script>
+
+    <!-- PWA Features -->
+    <script src="/static/js/pwa.js"></script>
 </body>
 </html>

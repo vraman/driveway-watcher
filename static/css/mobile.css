@@ -1,0 +1,429 @@
+/**
+ * Driveway Vision - Mobile-Responsive Styles
+ *
+ * PWA-optimized styles for mobile devices, especially iPhone
+ */
+
+/* ============================================
+   Mobile-First Responsive Adjustments
+   ============================================ */
+
+/* Ensure safe area on iPhone notch */
+@supports (padding: max(0px)) {
+    body {
+        padding-top: max(20px, env(safe-area-inset-top));
+        padding-bottom: max(20px, env(safe-area-inset-bottom));
+        padding-left: env(safe-area-inset-left);
+        padding-right: env(safe-area-inset-right);
+    }
+}
+
+/* Mobile: Stack layout vertically */
+@media (max-width: 768px) {
+    body {
+        padding: 10px;
+    }
+
+    h1 {
+        font-size: 1.8rem !important;
+    }
+
+    .subtitle {
+        font-size: 0.95rem !important;
+    }
+
+    header {
+        margin-bottom: 20px !important;
+    }
+
+    .main-content {
+        grid-template-columns: 1fr !important;
+        gap: 15px !important;
+    }
+
+    .video-header {
+        padding: 12px 15px !important;
+        font-size: 1rem !important;
+    }
+
+    .stats-card, .info-card {
+        padding: 15px !important;
+    }
+
+    .stats-card h2 {
+        font-size: 1.1rem !important;
+    }
+
+    .info-card h3 {
+        font-size: 1rem !important;
+    }
+
+    .stat-item {
+        padding: 10px 0 !important;
+    }
+
+    .stat-label {
+        font-size: 0.9rem !important;
+    }
+
+    .stat-value {
+        font-size: 1.1rem !important;
+    }
+
+    .info-card li {
+        font-size: 0.9rem !important;
+        padding: 6px 0 !important;
+    }
+
+    footer {
+        margin-top: 25px !important;
+        font-size: 0.8rem !important;
+    }
+}
+
+/* Small phones (iPhone SE, etc.) */
+@media (max-width: 390px) {
+    h1 {
+        font-size: 1.5rem !important;
+    }
+
+    .subtitle {
+        font-size: 0.85rem !important;
+    }
+
+    .stats-card, .info-card {
+        padding: 12px !important;
+    }
+}
+
+/* ============================================
+   Touch-Friendly Enhancements
+   ============================================ */
+
+/* Minimum touch target size (44x44pt) */
+button,
+a,
+.touchable {
+    min-height: 44px;
+    min-width: 44px;
+}
+
+/* Prevent text selection on tap */
+.no-select {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+}
+
+/* Smooth scrolling */
+html {
+    scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Remove tap highlight on iOS */
+* {
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* ============================================
+   PWA Install Banner
+   ============================================ */
+
+.install-banner {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 15px;
+    box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.3);
+    z-index: 1000;
+    transform: translateY(100%);
+    transition: transform 0.3s ease-out;
+}
+
+.install-banner.show {
+    transform: translateY(0);
+}
+
+.install-banner-content {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+}
+
+.install-banner-text {
+    flex: 1;
+}
+
+.install-banner-text h3 {
+    margin: 0 0 5px 0;
+    font-size: 1.1rem;
+}
+
+.install-banner-text p {
+    margin: 0;
+    font-size: 0.9rem;
+    opacity: 0.9;
+}
+
+.install-banner-buttons {
+    display: flex;
+    gap: 10px;
+}
+
+.install-btn,
+.dismiss-btn {
+    padding: 10px 20px;
+    border: none;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.install-btn {
+    background: white;
+    color: #667eea;
+}
+
+.install-btn:hover,
+.install-btn:active {
+    background: #f0f0f0;
+    transform: scale(0.98);
+}
+
+.dismiss-btn {
+    background: rgba(255, 255, 255, 0.2);
+    color: white;
+}
+
+.dismiss-btn:hover,
+.dismiss-btn:active {
+    background: rgba(255, 255, 255, 0.3);
+    transform: scale(0.98);
+}
+
+@media (max-width: 500px) {
+    .install-banner-content {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .install-banner-buttons {
+        width: 100%;
+    }
+
+    .install-btn,
+    .dismiss-btn {
+        flex: 1;
+    }
+}
+
+/* ============================================
+   iOS Standalone Mode Adjustments
+   ============================================ */
+
+/* When running as standalone app on iOS */
+@media all and (display-mode: standalone) {
+    /* Hide install banner when already installed */
+    .install-banner {
+        display: none !important;
+    }
+
+    /* Add padding for iOS status bar */
+    body {
+        padding-top: max(20px, env(safe-area-inset-top));
+    }
+
+    /* Adjust header spacing */
+    header {
+        padding-top: 10px;
+    }
+}
+
+/* ============================================
+   Loading States
+   ============================================ */
+
+.loading-spinner {
+    display: inline-block;
+    width: 20px;
+    height: 20px;
+    border: 3px solid rgba(255, 255, 255, 0.3);
+    border-radius: 50%;
+    border-top-color: white;
+    animation: spin 1s ease-in-out infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.skeleton {
+    background: linear-gradient(90deg,
+        rgba(255, 255, 255, 0.1) 25%,
+        rgba(255, 255, 255, 0.2) 50%,
+        rgba(255, 255, 255, 0.1) 75%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+}
+
+@keyframes shimmer {
+    0% {
+        background-position: 200% 0;
+    }
+    100% {
+        background-position: -200% 0;
+    }
+}
+
+/* ============================================
+   Pull-to-Refresh Indicator
+   ============================================ */
+
+.pull-to-refresh {
+    position: fixed;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%) translateY(-100%);
+    padding: 10px 20px;
+    background: rgba(255, 255, 255, 0.9);
+    color: #667eea;
+    border-radius: 0 0 12px 12px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    transition: transform 0.3s ease-out;
+    z-index: 999;
+}
+
+.pull-to-refresh.show {
+    transform: translateX(-50%) translateY(0);
+}
+
+/* ============================================
+   Offline Indicator
+   ============================================ */
+
+.offline-indicator {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    background: #f59e0b;
+    color: white;
+    padding: 10px;
+    text-align: center;
+    font-size: 0.9rem;
+    font-weight: 600;
+    z-index: 1001;
+    transform: translateY(-100%);
+    transition: transform 0.3s ease-out;
+}
+
+.offline-indicator.show {
+    transform: translateY(0);
+}
+
+/* ============================================
+   Haptic Feedback Helper Class
+   ============================================ */
+
+.haptic-feedback:active {
+    transform: scale(0.95);
+    transition: transform 0.1s;
+}
+
+/* ============================================
+   Landscape Mode Adjustments
+   ============================================ */
+
+@media (max-width: 844px) and (orientation: landscape) {
+    .main-content {
+        grid-template-columns: 1fr 1fr !important;
+    }
+
+    .stats-panel {
+        flex-direction: row !important;
+        gap: 10px !important;
+    }
+
+    .stats-card,
+    .info-card {
+        flex: 1;
+    }
+}
+
+/* ============================================
+   Animation Utilities
+   ============================================ */
+
+.fade-in {
+    animation: fadeIn 0.3s ease-in;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.slide-up {
+    animation: slideUp 0.3s ease-out;
+}
+
+@keyframes slideUp {
+    from {
+        transform: translateY(20px);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+/* ============================================
+   Accessibility Improvements
+   ============================================ */
+
+/* Reduce motion for users who prefer it */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+    .stats-card,
+    .info-card,
+    .video-container {
+        border: 2px solid white;
+    }
+}
+
+/* Dark mode support (for future) */
+@media (prefers-color-scheme: dark) {
+    /* Already using dark gradient, but can adjust if needed */
+}

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+    <title>Driveway Vision - Real-time Monitoring</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="/manifest.json">
+
+    <!-- Theme Color -->
+    <meta name="theme-color" content="#667eea">
+
+    <!-- PWA Meta Tags -->
+    <meta name="mobile-web-app-capable" content="yes">
+
+    <!-- iOS Meta Tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Driveway Vision">
+
+    <!-- Icons -->
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+
+    <!-- Styles -->
+    <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/mobile.css">
+</head>
+<body>
+    <!-- Login Screen -->
+    <div class="login-screen" id="login-screen">
+        <div class="login-container">
+            <div class="login-header">
+                <h1>🏠</h1>
+                <h2>Driveway Vision</h2>
+                <p>Enter password to continue</p>
+            </div>
+            <div class="login-form">
+                <input
+                    type="password"
+                    id="password-input"
+                    placeholder="Password"
+                    autocomplete="current-password"
+                />
+                <button id="login-btn" onclick="login()">Login</button>
+                <div id="login-error" class="login-error"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Connection Status Indicator -->
+    <div class="connection-status" id="connection-status">
+        <div class="status-dot"></div>
+        <span id="connection-text">Connecting...</span>
+        <button id="notification-btn" class="notification-btn" onclick="requestNotificationPermission()">
+            🔔
+        </button>
+    </div>
+
+    <!-- Main Container -->
+    <div class="container" id="app-container">
+        <!-- Tab Content -->
+        <div class="tab-content">
+            <!-- Live View Tab -->
+            <div class="tab-pane active" id="live-tab">
+                <div class="live-container">
+                    <div class="video-wrapper">
+                        <img id="live-feed" alt="Live video feed" />
+                        <div class="video-overlay">
+                            <div class="overlay-info">
+                                <span id="fps-display">-- FPS</span>
+                                <span id="video-status">Connecting...</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Approvals Tab -->
+            <div class="tab-pane" id="approvals-tab">
+                <div class="approvals-header">
+                    <h2>Pending Approvals</h2>
+                    <span class="pending-count" id="pending-count">0</span>
+                </div>
+
+                <div class="approvals-list" id="approvals-list">
+                    <!-- Detection cards will be inserted here -->
+                </div>
+
+                <div class="empty-state" id="empty-state">
+                    <div class="empty-icon">✓</div>
+                    <h3>All Clear!</h3>
+                    <p>No pending approvals at the moment</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Tab Bar -->
+        <div class="tab-bar">
+            <button class="tab-button active" data-tab="live-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                    <line x1="8" y1="21" x2="16" y2="21"></line>
+                    <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                <span>Live</span>
+            </button>
+            <button class="tab-button" data-tab="approvals-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path d="M9 11l3 3L22 4"></path>
+                    <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"></path>
+                </svg>
+                <span>Approvals</span>
+                <span class="badge" id="approval-badge">0</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <!-- Detection Card Template -->
+    <template id="detection-card-template">
+        <div class="detection-card" data-detection-id="">
+            <div class="card-image">
+                <img src="" alt="Detection thumbnail" />
+            </div>
+            <div class="card-content">
+                <div class="card-header">
+                    <h3 class="vehicle-info"></h3>
+                    <span class="status-badge"></span>
+                </div>
+                <div class="card-details">
+                    <p class="plate-info"></p>
+                    <p class="scene-description"></p>
+                    <p class="timestamp"></p>
+                </div>
+                <div class="card-actions">
+                    <button class="btn btn-reject">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                        </svg>
+                        Reject
+                    </button>
+                    <button class="btn btn-approve">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                        Approve & File 311
+                    </button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- Scripts -->
+    <script>
+        // Configuration - Auto-detects environment (local vs Cloudflare tunnel)
+        const CONFIG = (() => {
+            const isCloudflare = window.location.hostname.includes('trycloudflare.com');
+            const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+            if (isCloudflare) {
+                // Using Cloudflare tunnels (for iOS HTTPS notifications)
+                return {
+                    API_URL: window.location.origin,
+                    CV_BACKEND_URL: 'https://rate-undertake-areas-particles.trycloudflare.com'
+                };
+            } else if (isLocalhost) {
+                // Localhost development
+                return {
+                    API_URL: window.location.origin,
+                    CV_BACKEND_URL: 'http://localhost:8000'
+                };
+            } else {
+                // Local network (laptop IP)
+                return {
+                    API_URL: window.location.origin,
+                    CV_BACKEND_URL: 'http://localhost:8000'
+                };
+            }
+        })();
+
+        console.log('[Config] Environment:', CONFIG);
+    </script>
+    <script src="/js/auth.js"></script>
+    <script src="/js/app.js"></script>
+    <script src="/js/live-view.js"></script>
+    <script src="/js/approvals.js"></script>
+
+    <!-- Service Worker Registration -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js')
+                .then(registration => {
+                    console.log('[PWA] Service Worker registered:', registration.scope);
+
+                    // Check notification permission status
+                    if ('Notification' in window) {
+                        const permission = Notification.permission;
+                        console.log('[PWA] Notification permission:', permission);
+
+                        const notifBtn = document.getElementById('notification-btn');
+
+                        if (permission === 'default') {
+                            // Not yet asked - show button with prompt
+                            console.log('[PWA] Showing notification button - permission not yet requested');
+                            notifBtn.style.display = 'block';
+                            setTimeout(() => {
+                                showToast('Tap 🔔 to enable notifications', 'info', 8000);
+                            }, 2000);
+                        } else if (permission === 'denied') {
+                            // Denied - show button with warning
+                            console.log('[PWA] Notifications denied - button visible but disabled');
+                            notifBtn.style.display = 'block';
+                            notifBtn.title = 'Notifications blocked - enable in browser settings';
+                            notifBtn.style.opacity = '0.5';
+                        } else if (permission === 'granted') {
+                            // Already granted - show button but styled differently
+                            console.log('[PWA] Notifications already enabled - showing enabled state');
+                            notifBtn.style.display = 'block';
+                            notifBtn.title = 'Notifications enabled';
+                            notifBtn.textContent = '🔔✓';
+                        }
+                    }
+                })
+                .catch(error => {
+                    console.error('[PWA] Service Worker registration failed:', error);
+                });
+        }
+    </script>
+</body>
+</html>

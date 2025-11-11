@@ -31,5 +31,8 @@ app/models/*.pth
 *.pid
 nohup.out
 
+# Database files
+detections.db
+
 # Environment variables (contains sensitive credentials)
 .env
