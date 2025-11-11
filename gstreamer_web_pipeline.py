@@ -30,6 +30,7 @@ from app.frame_annotator import FrameAnnotator
 from app.parking_detector import ParkingDetector
 from app.email_notifier import EmailNotifier
 from app.sf311_submitter import SF311Submitter
+from app.cv_client import APIClient
 
 # Import web server components
 import web_server
@@ -56,7 +57,7 @@ NORMAL_RUN_TIMEOUT = 60.0
 SCENE_DESC_CHECK_TIMEOUT = 10.0
 
 # Web server configuration
-WEB_SERVER_PORT = 5000
+WEB_SERVER_PORT = 8000
 WEB_SERVER_HOST = "0.0.0.0"
 
 # Tracking configuration
@@ -150,6 +151,19 @@ def yolo_worker():
     # Initialize vehicle result cache for tracking
     vehicle_cache = VehicleResultCache(expiry_seconds=CACHE_EXPIRY_SECONDS)
 
+    # Initialize API client for real-time approval workflow
+    api_backend_url = os.getenv('API_BACKEND_URL', 'http://localhost:5000')
+    approval_required = os.getenv('APPROVAL_REQUIRED', 'true').lower() == 'true'
+
+    # Track which detections have been submitted to API
+    submitted_detections = {}  # track_id -> detection_id
+
+    api_client = None
+    if approval_required:
+        api_client = APIClient(api_url=api_backend_url)
+        api_client.start_websocket()
+        print(f"[API Client] Connected to {api_backend_url}, approval workflow enabled")
+
     # Initialize email notifier (reads config from environment)
     email_notifier = EmailNotifier(
         cooldown_seconds=300.0  # 5 minutes between emails for same vehicle
@@ -168,6 +182,53 @@ def yolo_worker():
             cooldown_seconds=300.0,  # 5 minutes between reports for same vehicle
             headless=os.getenv('SF311_HEADLESS', 'true').lower() == 'true',
         )
+
+    # Set up approval callback for API client
+    def handle_approval(approval_data: dict):
+        """Called when user approves a detection via PWA."""
+        detection_id = approval_data.get('detection_id')
+        action_type = approval_data.get('action_type')
+        detection = approval_data.get('detection', {})
+
+        print(f"[Approval] Received approval for {detection_id}, action: {action_type}")
+
+        if action_type == 'file_311' and sf311_submitter:
+            # Extract detection info
+            vehicle_make_model = detection.get('vehicle_make_model', 'Unknown vehicle')
+            license_plate = detection.get('license_plate', 'Unknown plate')
+            scene_desc = detection.get('scene_description', '')
+
+            # Use raw_image_base64 for SF311 filing (no annotations)
+            # Falls back to image_base64 if raw not available
+            image_base64 = detection.get('raw_image_base64') or detection.get('image_base64')
+
+            print(f"[SF311] Filing report for {vehicle_make_model} ({license_plate})")
+            if detection.get('raw_image_base64'):
+                print(f"[SF311] Using raw frame (no annotations) for filing")
+            else:
+                print(f"[SF311] Using annotated frame (raw not available)")
+
+            # File SF311 report with raw image
+            success, result = sf311_submitter.file_report(
+                vehicle_description=vehicle_make_model,
+                license_plate=license_plate,
+                additional_details=scene_desc,
+                image_base64=image_base64
+            )
+
+            if success:
+                print(f"[SF311] ✅ Report filed successfully: {result}")
+                if api_client:
+                    api_client.report_action_complete(detection_id, result)
+            else:
+                print(f"[SF311] ❌ Failed to file report: {result}")
+                if api_client:
+                    api_client.report_action_failed(detection_id, str(result))
+        else:
+            print(f"[Approval] Action {action_type} not configured")
+
+    if api_client:
+        api_client.set_approval_callback(handle_approval)
 
     # Initialize parking detector
     parking_detector = ParkingDetector(
@@ -344,11 +405,8 @@ def yolo_worker():
         parking_status = None
         if parking_detector is not None:
             parking_status = parking_detector.update(detections, scene_description, frame, vehicle_results)
-            if parking_status['newly_parked']:
-                for event in parking_status['newly_parked']:
-                    print(f"[Parking] 🅿️  NEW: Vehicle #{event['track_id']} parked")
 
-        # Annotate frame with all detection results
+        # Annotate frame with all detection results (BEFORE submission)
         annotated_frame = annotator.annotate_frame(
             frame=frame,
             detections=detections,
@@ -357,6 +415,49 @@ def yolo_worker():
             driveway_poly=driveway_poly,
             parking_status=parking_status
         )
+
+        # Submit newly parked vehicles to API with annotated frame
+        if parking_detector is not None and parking_status and parking_status['newly_parked']:
+            for event in parking_status['newly_parked']:
+                track_id = event['track_id']
+                print(f"[Parking] 🅿️  NEW: Vehicle #{track_id} parked")
+
+                # Submit to API backend for approval workflow
+                if api_client and track_id not in submitted_detections:
+                    # Get vehicle details
+                    vehicle_result = next((vr for vr in vehicle_results if vr.get('detection', {}).get('track_id') == track_id), None)
+                    make_model = vehicle_result.get('make_model', 'Unknown vehicle') if vehicle_result else 'Unknown vehicle'
+
+                    # Get license plate
+                    license_plate = None
+                    if vehicle_result and vehicle_result.get('lpr'):
+                        plates = vehicle_result['lpr']
+                        if plates:
+                            license_plate = plates[0].get('text', 'Unknown')
+
+                    # Get bounding box
+                    bbox_dict = None
+                    if 'bbox' in event:
+                        x1, y1, x2, y2 = event['bbox']
+                        bbox_dict = {'x1': int(x1), 'y1': int(y1), 'x2': int(x2), 'y2': int(y2)}
+
+                    # Submit detection with BOTH annotated and raw frames
+                    from datetime import datetime
+                    detection_id = api_client.submit_detection(
+                        frame=annotated_frame,  # Annotated frame for approval UI
+                        raw_frame=frame,  # Raw frame for SF311 filing
+                        vehicle_make_model=make_model,
+                        license_plate=license_plate,
+                        scene_description=scene_description,
+                        bounding_box=bbox_dict,
+                        timestamp=datetime.utcnow().isoformat()
+                    )
+
+                    if detection_id:
+                        submitted_detections[track_id] = detection_id
+                        print(f"[API] ✅ Submitted detection {detection_id} for vehicle #{track_id}")
+                    else:
+                        print(f"[API] ❌ Failed to submit detection for vehicle #{track_id}")
 
         # Push annotated frame to web server queue
         try:

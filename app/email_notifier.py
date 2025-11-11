@@ -47,7 +47,12 @@ class EmailNotifier:
         self.last_notification: dict[int, float] = {}
 
         # Validate configuration
-        if not all([self.sender_email, self.sender_password, self.recipient_email]):
+        email_enabled = os.getenv('EMAIL_ENABLED', 'true').lower() == 'true'
+
+        if not email_enabled:
+            print("[EmailNotifier] Email notifications DISABLED via EMAIL_ENABLED=false")
+            self.enabled = False
+        elif not all([self.sender_email, self.sender_password, self.recipient_email]):
             print("[EmailNotifier] WARNING: Email credentials not configured. Set SENDER_EMAIL, SENDER_PASSWORD, RECIPIENT_EMAIL environment variables.")
             self.enabled = False
         else:

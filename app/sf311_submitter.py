@@ -93,6 +93,100 @@ class SF311Submitter:
 
         return False
 
+    def file_report(
+        self,
+        vehicle_description: str,
+        license_plate: Optional[str] = None,
+        additional_details: Optional[str] = None,
+        image_base64: Optional[str] = None,
+    ) -> tuple[bool, dict]:
+        """
+        File SF311 report from manual approval (PWA workflow).
+
+        Args:
+            vehicle_description: Vehicle make/model description
+            license_plate: License plate text
+            additional_details: Scene description or additional details
+            image_base64: Base64-encoded JPEG image (raw, without annotations)
+
+        Returns:
+            (success, result_dict) - success boolean and result details
+        """
+        if not self.enabled:
+            return (False, {"error": "SF311 submitter not enabled"})
+
+        print(f"[SF311] Filing report for {vehicle_description} ({license_plate})")
+
+        # Decode base64 image to frame if provided
+        frame = None
+        if image_base64:
+            try:
+                import base64
+                import numpy as np
+                # Remove data URL prefix if present
+                if ',' in image_base64:
+                    image_base64 = image_base64.split(',')[1]
+
+                # Decode base64 to bytes
+                img_bytes = base64.b64decode(image_base64)
+                # Convert to numpy array
+                nparr = np.frombuffer(img_bytes, np.uint8)
+                # Decode to OpenCV image
+                frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+                print(f"[SF311] Decoded image from base64: {frame.shape if frame is not None else 'failed'}")
+            except Exception as e:
+                print(f"[SF311] Failed to decode image: {e}")
+                frame = None
+
+        # Run submission in background thread
+        result_container = {"success": False, "result": {}}
+
+        def submission_thread():
+            try:
+                # Save image to temp file
+                image_path = None
+                if frame is not None:
+                    with tempfile.NamedTemporaryFile(suffix='_approval.jpg', delete=False) as tmp_file:
+                        tmp_path = tmp_file.name
+                        cv2.imwrite(tmp_path, frame)
+                        image_path = tmp_path
+                        print(f"[SF311] Saved image to: {image_path}")
+
+                # Submit the report
+                success = self._do_submission(
+                    track_id=0,  # No track_id for manual approvals
+                    bbox=(0, 0, 0, 0),  # No bbox for manual approvals
+                    image_path=image_path,
+                    make_model=vehicle_description,
+                    license_plate=license_plate,
+                    scene_description=additional_details,
+                )
+
+                result_container["success"] = success
+                if success:
+                    result_container["result"] = {"message": "SF311 report filed successfully"}
+                else:
+                    result_container["result"] = {"error": "Failed to file SF311 report"}
+
+                # Cleanup temp file
+                if image_path and os.path.exists(image_path):
+                    try:
+                        os.unlink(image_path)
+                    except Exception:
+                        pass
+
+            except Exception as e:
+                print(f"[SF311] Error in submission thread: {e}")
+                result_container["success"] = False
+                result_container["result"] = {"error": str(e)}
+
+        # Run in thread and wait for completion (approval workflow is not time-critical)
+        thread = threading.Thread(target=submission_thread, daemon=False)
+        thread.start()
+        thread.join(timeout=120)  # Wait up to 2 minutes
+
+        return (result_container["success"], result_container["result"])
+
     def submit_report(
         self,
         track_id: int,
