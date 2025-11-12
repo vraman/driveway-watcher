@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Flask web server for driveway-vision real-time video streaming.
+FastAPI web server for driveway-vision real-time video streaming.
 
 Serves annotated video frames with detection results via MJPEG stream.
 Provides REST API endpoints for PWA and future native iOS app integration.
 """
-from flask import Flask, Response, render_template, jsonify, request, send_from_directory
-from flask_cors import CORS
+from fastapi import FastAPI, Response, Request
+from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
 import cv2
 import threading
 import queue
@@ -15,23 +17,24 @@ from typing import Optional, List, Dict, Any
 import numpy as np
 from datetime import datetime, timedelta
 from pathlib import Path
+import uvicorn
 
-app = Flask(__name__, static_folder='static', static_url_path='/static')
+app = FastAPI(title="Driveway Vision CV Backend")
 
 # Enable CORS for specific origins only (security)
 # Allows PWA to access CV backend from localhost, local network, and Cloudflare tunnels
-CORS(app, resources={
-    r"/*": {
-        "origins": [
-            "http://localhost:5000",
-            "http://localhost:5000",  # Your laptop IP
-            "https://informational-varied-coat-flowers.trycloudflare.com",  # Cloudflare tunnel
-        ],
-        "methods": ["GET", "POST", "OPTIONS"],
-        "allow_headers": ["Content-Type"],
-        "supports_credentials": True
-    }
-})
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5000",
+        "http://localhost:5000",  # Your laptop IP
+        "https://informational-varied-coat-flowers.trycloudflare.com",  # Old Cloudflare tunnel
+        "https://universal-prozac-uniprotkb-passing.trycloudflare.com",  # Current API tunnel
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 # Global frame queue - populated by gstreamer pipeline
 # Thread-safe queue for passing annotated frames from processing to web server
@@ -119,34 +122,34 @@ def generate_frames():
             continue
 
 
-@app.route('/')
-def index():
-    """Render the main web interface."""
-    return render_template('index.html')
+@app.get('/')
+async def index():
+    """Serve the main web interface."""
+    return FileResponse('static/index.html')
 
 
-@app.route('/video_feed')
-def video_feed():
+@app.get('/video_feed')
+async def video_feed():
     """Video streaming route. Returns MJPEG stream."""
-    return Response(
+    return StreamingResponse(
         generate_frames(),
-        mimetype='multipart/x-mixed-replace; boundary=frame'
+        media_type='multipart/x-mixed-replace; boundary=frame'
     )
 
 
-@app.route('/stats')
-def get_stats():
+@app.get('/stats')
+async def get_stats():
     """Return current streaming statistics as JSON (legacy endpoint)."""
     with stats_lock:
-        return jsonify(stats)
+        return stats
 
 
 # ============================================
 # REST API Endpoints (for PWA and iOS app)
 # ============================================
 
-@app.route('/api/status')
-def api_status():
+@app.get('/api/status')
+async def api_status():
     """
     GET /api/status
     Returns pipeline status and basic info.
@@ -169,17 +172,17 @@ def api_status():
             if detection_history:
                 last_detection_time = detection_history[-1]["timestamp"]
 
-        return jsonify({
+        return {
             "pipeline_running": stats["pipeline_running"],
             "fps": round(stats["fps"], 2),
             "uptime_seconds": int(uptime),
             "last_detection": last_detection_time,
             "total_detections": len(detection_history)
-        })
+        }
 
 
-@app.route('/api/detections')
-def api_detections():
+@app.get('/api/detections')
+async def api_detections(limit: int = 20, hours: int = 24):
     """
     GET /api/detections?limit=10&hours=24
     Returns recent detection events.
@@ -205,9 +208,6 @@ def api_detections():
         "limit": int
     }
     """
-    limit = int(request.args.get('limit', 20))
-    hours = int(request.args.get('hours', 24))
-
     cutoff_time = datetime.now() - timedelta(hours=hours)
 
     with detection_history_lock:
@@ -220,15 +220,15 @@ def api_detections():
         # Limit results
         limited_detections = recent_detections[-limit:]
 
-        return jsonify({
+        return {
             "detections": limited_detections,
             "total": len(recent_detections),
             "limit": limit
-        })
+        }
 
 
-@app.route('/api/latest-frame')
-def api_latest_frame():
+@app.get('/api/latest-frame')
+async def api_latest_frame():
     """
     GET /api/latest-frame
     Returns the latest annotated frame as JPEG.
@@ -237,16 +237,16 @@ def api_latest_frame():
     """
     with latest_frame_lock:
         if latest_frame is None:
-            return jsonify({"error": "No frame available"}), 404
+            return JSONResponse({"error": "No frame available"}, status_code=404)
 
         # Encode frame as JPEG
         ret, buffer = cv2.imencode('.jpg', latest_frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if not ret:
-            return jsonify({"error": "Failed to encode frame"}), 500
+            return JSONResponse({"error": "Failed to encode frame"}, status_code=500)
 
         return Response(
-            buffer.tobytes(),
-            mimetype='image/jpeg',
+            content=buffer.tobytes(),
+            media_type='image/jpeg',
             headers={
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
                 'Pragma': 'no-cache',
@@ -255,11 +255,10 @@ def api_latest_frame():
         )
 
 
-@app.route('/api/settings', methods=['GET', 'POST'])
-def api_settings():
+@app.get('/api/settings')
+async def api_settings_get():
     """
     GET /api/settings - Get current settings
-    POST /api/settings - Update settings
 
     Settings:
     {
@@ -269,40 +268,44 @@ def api_settings():
         "polygon_points": [[x, y], ...]
     }
     """
-    if request.method == 'GET':
-        with settings_lock:
-            return jsonify(settings)
-
-    elif request.method == 'POST':
-        data = request.get_json()
-
-        with settings_lock:
-            # Update settings
-            if "notifications_enabled" in data:
-                settings["notifications_enabled"] = bool(data["notifications_enabled"])
-
-            if "sf311_enabled" in data:
-                settings["sf311_enabled"] = bool(data["sf311_enabled"])
-
-            if "email_enabled" in data:
-                settings["email_enabled"] = bool(data["email_enabled"])
-
-            if "polygon_points" in data:
-                settings["polygon_points"] = data["polygon_points"]
-
-            return jsonify({
-                "success": True,
-                "settings": settings
-            })
+    with settings_lock:
+        return settings
 
 
-@app.route('/api/stream')
-def api_stream():
+@app.post('/api/settings')
+async def api_settings_post(request: Request):
+    """
+    POST /api/settings - Update settings
+    """
+    data = await request.json()
+
+    with settings_lock:
+        # Update settings
+        if "notifications_enabled" in data:
+            settings["notifications_enabled"] = bool(data["notifications_enabled"])
+
+        if "sf311_enabled" in data:
+            settings["sf311_enabled"] = bool(data["sf311_enabled"])
+
+        if "email_enabled" in data:
+            settings["email_enabled"] = bool(data["email_enabled"])
+
+        if "polygon_points" in data:
+            settings["polygon_points"] = data["polygon_points"]
+
+        return {
+            "success": True,
+            "settings": settings
+        }
+
+
+@app.get('/api/stream')
+async def api_stream():
     """
     GET /api/stream
     Alias for /video_feed for API consistency.
     """
-    return video_feed()
+    return await video_feed()
 
 
 # ============================================
@@ -343,18 +346,26 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
 __all__ = ['app', 'annotated_frame_queue', 'add_detection', 'run_server']
 
 
-def run_server(host='0.0.0.0', port=5000, debug=False):
+def run_server(host='0.0.0.0', port=8000, debug=False):
     """
-    Run the Flask web server.
+    Run the FastAPI web server using uvicorn.
 
     Args:
         host: Host address to bind to (default: 0.0.0.0 for all interfaces)
-        port: Port number (default: 5000)
-        debug: Enable Flask debug mode
+        port: Port number (default: 8000)
+        debug: Enable debug mode (reloading, etc.)
     """
-    print(f"[WebServer] Starting web server on http://{host}:{port}")
+    print(f"[WebServer] Starting FastAPI server on http://{host}:{port}")
     print(f"[WebServer] Access the web UI at http://localhost:{port}")
-    app.run(host=host, port=port, debug=debug, threaded=True)
+    print(f"[WebServer] Access video feed at http://localhost:{port}/video_feed")
+
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="info" if not debug else "debug",
+        access_log=True
+    )
 
 
 if __name__ == "__main__":
