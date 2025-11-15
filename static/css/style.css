@@ -111,7 +111,8 @@ body {
 .tab-content {
     flex: 1;
     position: relative;
-    overflow: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .tab-pane {
@@ -716,4 +717,272 @@ body {
 
 #app-container.active {
     display: flex;
+}
+
+/* ====================
+   History Tab
+==================== */
+
+.history-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px;
+    background: white;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.history-header h2 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.refresh-btn {
+    background: transparent;
+    border: 2px solid var(--primary-color);
+    color: var(--primary-color);
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.3s;
+}
+
+.refresh-btn:hover {
+    background: var(--primary-color);
+    color: white;
+    transform: scale(1.05);
+}
+
+.refresh-btn:active {
+    transform: scale(0.95);
+}
+
+.refresh-btn.rotating {
+    animation: spin 1s linear;
+}
+
+.refresh-btn svg {
+    width: 20px;
+    height: 20px;
+}
+
+.history-list {
+    padding: 15px;
+    overflow-y: auto;
+    height: calc(100vh - 160px);
+}
+
+/* History Card */
+.history-card {
+    background: white;
+    border-radius: 12px;
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 12px;
+    overflow: hidden;
+    transition: all 0.2s;
+    border: 1px solid var(--border-color);
+}
+
+.history-card:hover {
+    box-shadow: var(--shadow-md);
+    transform: translateY(-2px);
+}
+
+.history-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 15px;
+    background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.history-vehicle-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.history-vehicle-info h3 {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.history-timestamp {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.status-parked {
+    background: #fee2e2;
+    color: #991b1b;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.status-moving {
+    background: #dbeafe;
+    color: #1e40af;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.history-card-body {
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.history-detail {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.detail-icon {
+    width: 20px;
+    height: 20px;
+    color: var(--primary-color);
+    flex-shrink: 0;
+}
+
+.detail-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.detail-label {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+.detail-value {
+    font-size: 0.95rem;
+    color: var(--text-primary);
+    font-weight: 500;
+}
+
+#history-empty-state {
+    display: none;
+}
+
+#history-empty-state.show {
+    display: flex;
+}
+
+/* Responsive Grid for larger screens */
+@media (min-width: 1024px) {
+    .history-list {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 15px;
+    }
+
+    .history-card {
+        margin-bottom: 0;
+    }
+}
+
+/* History Card Thumbnail */
+.history-card-thumbnail {
+    width: 100%;
+    height: 180px;
+    overflow: hidden;
+    background: #f1f5f9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.history-card-thumbnail img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.3s;
+}
+
+.history-card:hover .history-card-thumbnail img {
+    transform: scale(1.05);
+}
+
+/* Driveway violation highlighting */
+.history-card.driveway-violation {
+    border-left: 4px solid var(--danger-color);
+    background: #fef2f2;
+}
+
+.history-card.driveway-violation .history-card-header {
+    background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%);
+}
+
+/* Location value styling */
+.detail-value.location-driveway {
+    color: var(--danger-color);
+    font-weight: 600;
+}
+
+.detail-value.location-street {
+    color: var(--text-secondary);
+}
+
+.status-detected {
+    background: #dbeafe;
+    color: #1e40af;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+/* Dog detection styling */
+.history-card-header h3:has(+ .status-badge):before {
+    content: attr(data-type);
+}
+
+/* Add emoji prefix for dog type */
+.history-vehicle-info h3[data-type="Dog"]::before {
+    content: "🐕 ";
+}
+
+.history-vehicle-info h3[data-type="Vehicle"]::before {
+    content: "🚗 ";
+}
+
+/* Status badge for stopped dogs */
+.status-stopped {
+    background: #fef3c7;
+    color: #92400e;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+/* Driveway alert styling */
+.driveway-alert {
+    color: var(--danger-color);
+    font-weight: 600;
 }

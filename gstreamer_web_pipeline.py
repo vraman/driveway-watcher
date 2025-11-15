@@ -28,12 +28,14 @@ from app.make_model import classify_vehicle
 from app.scene import describe_scene_gemma
 from app.frame_annotator import FrameAnnotator
 from app.parking_detector import ParkingDetector
+from app.dog_detector import DogDetector
 from app.email_notifier import EmailNotifier
 from app.sf311_submitter import SF311Submitter
 from app.cv_client import APIClient
 
 # Import web server components
 import web_server
+from web_server import add_detection
 
 # Initialize GStreamer
 Gst.init(None)
@@ -239,8 +241,19 @@ def yolo_worker():
         gemma_weight=0.4,              # 40% weight for Gemma's classification
         hysteresis_factor=2.0,         # 2x thresholds required to unpark
         email_notifier=email_notifier,  # Pass email notifier for driveway alerts
-        sf311_submitter=sf311_submitter  # Pass SF311 submitter for automated reporting
+        sf311_submitter=sf311_submitter,  # Pass SF311 submitter for automated reporting
+        detection_callback=add_detection  # Track detections for web UI history
     ) if ENABLE_PARKING_DETECTION else None
+
+    # Initialize dog detector
+    dog_detector = DogDetector(
+        motion_threshold=50.0,         # pixels^2 variance (lower for dogs)
+        speed_threshold=5.0,           # pixels/second (lower for dogs)
+        stationary_duration=2.0,       # seconds to confirm stopped
+        min_tracking_duration=1.0,     # minimum tracking before checking
+        email_notifier=email_notifier,  # Pass email notifier for alerts
+        detection_callback=add_detection  # Track detections for web UI history
+    )
 
     while not terminate.is_set():
         try:
@@ -266,6 +279,15 @@ def yolo_worker():
             print(f"[YOLO Worker] Found {len(detections)} vehicles")
 
         vehicle_detections = detections  # All detections are vehicles when tracking
+
+        # Track dogs (class 16 in COCO)
+        if ENABLE_TRACKING:
+            dog_detections = track_objects(frame, persist=True, classes=[16])
+            print(f"[YOLO Worker] Found {len(dog_detections)} dog tracks")
+
+            # Process dog detections
+            if dog_detector and dog_detections:
+                dog_detector.update(dog_detections, frame=frame)
 
         # Scene description with parking classification (optional)
         scene_future = None

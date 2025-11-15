@@ -13,7 +13,7 @@ import secrets
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
@@ -224,6 +224,7 @@ async def auth_middleware(request: Request, call_next):
         path.startswith("/js/") or
         path.startswith("/manifest.json") or
         path.startswith("/favicon.ico") or
+        path == "/sw.js" or
         path == "/"):
         return await call_next(request)
 
@@ -277,6 +278,7 @@ async def create_detection(detection: DetectionCreate):
     """
     Submit a new detection from CV backend.
     Stores in DB and broadcasts to phone clients.
+    Deduplicates by license plate - only creates new track if vehicle not seen in last 5 minutes.
     """
     detection_id = str(uuid.uuid4())
     timestamp = detection.timestamp or datetime.utcnow().isoformat()
@@ -284,6 +286,31 @@ async def create_detection(detection: DetectionCreate):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
+    # DEDUPLICATION: Check if this license plate was detected in the last 5 minutes
+    if detection.license_plate:
+        five_minutes_ago = (datetime.now() - timedelta(minutes=5)).isoformat()
+
+        cursor.execute("""
+            SELECT id FROM detections
+            WHERE license_plate = ?
+              AND timestamp >= ?
+            ORDER BY timestamp DESC
+            LIMIT 1
+        """, (detection.license_plate, five_minutes_ago))
+
+        existing = cursor.fetchone()
+
+        if existing:
+            conn.close()
+            logger.info(f"Skipping duplicate detection for plate: {detection.license_plate} (seen within 5 min)")
+            return {
+                "success": True,
+                "detection_id": existing[0],
+                "message": "Duplicate track - skipped",
+                "deduplicated": True
+            }
+
+    # Not a duplicate - create new track/detection
     cursor.execute("""
         INSERT INTO detections (
             id, timestamp, vehicle_make_model, license_plate,
@@ -332,7 +359,46 @@ async def create_detection(detection: DetectionCreate):
 
 @app.get("/api/detections/pending")
 async def get_pending_detections(limit: int = 50):
-    """Get all pending detections for initial PWA load."""
+    """Get all pending detections for initial PWA load (last 2 hours only)."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    # Only show pending detections from last 2 hours
+    two_hours_ago = (datetime.now() - timedelta(hours=2)).isoformat()
+
+    cursor.execute("""
+        SELECT id, timestamp, vehicle_make_model, license_plate,
+               scene_description, image_base64, raw_image_base64, bounding_box, approval_status
+        FROM detections
+        WHERE approval_status = 'pending'
+          AND timestamp >= ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+    """, (two_hours_ago, limit))
+
+    rows = cursor.fetchall()
+    conn.close()
+
+    detections = []
+    for row in rows:
+        detections.append({
+            "id": row[0],
+            "timestamp": row[1],
+            "vehicle_make_model": row[2],
+            "license_plate": row[3],
+            "scene_description": row[4],
+            "image_base64": row[5],
+            "raw_image_base64": row[6],
+            "bounding_box": json.loads(row[7]) if row[7] else None,
+            "approval_status": row[8]
+        })
+
+    return {"detections": detections, "total": len(detections)}
+
+
+@app.get("/api/detections/history")
+async def get_detection_history(limit: int = 50):
+    """Get detection history (all detections, not just pending)."""
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
@@ -340,7 +406,6 @@ async def get_pending_detections(limit: int = 50):
         SELECT id, timestamp, vehicle_make_model, license_plate,
                scene_description, image_base64, raw_image_base64, bounding_box, approval_status
         FROM detections
-        WHERE approval_status = 'pending'
         ORDER BY timestamp DESC
         LIMIT ?
     """, (limit,))

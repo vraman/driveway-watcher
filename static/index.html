@@ -77,6 +77,29 @@
                 </div>
             </div>
 
+            <!-- History Tab -->
+            <div class="tab-pane" id="history-tab">
+                <div class="history-header">
+                    <h2>Detection History</h2>
+                    <button class="refresh-btn" id="refresh-btn" onclick="refreshHistory()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 4v6h6M23 20v-6h-6"/>
+                            <path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/>
+                        </svg>
+                    </button>
+                </div>
+
+                <div class="history-list" id="history-list">
+                    <!-- Detection cards will be inserted here -->
+                </div>
+
+                <div class="empty-state" id="history-empty-state">
+                    <div class="empty-icon">📊</div>
+                    <h3>No Detections Yet</h3>
+                    <p>Detection history will appear here</p>
+                </div>
+            </div>
+
             <!-- Approvals Tab -->
             <div class="tab-pane" id="approvals-tab">
                 <div class="approvals-header">
@@ -105,6 +128,13 @@
                     <line x1="12" y1="17" x2="12" y2="21"></line>
                 </svg>
                 <span>Live</span>
+            </button>
+            <button class="tab-button" data-tab="history-tab">
+                <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>History</span>
             </button>
             <button class="tab-button" data-tab="approvals-tab">
                 <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -166,7 +196,7 @@
                 // Using Cloudflare tunnels (for iOS HTTPS notifications)
                 return {
                     API_URL: window.location.origin,
-                    CV_BACKEND_URL: 'https://rate-undertake-areas-particles.trycloudflare.com'
+                    CV_BACKEND_URL: 'https://photograph-satisfaction-salvation-menus.trycloudflare.com'
                 };
             } else if (isLocalhost) {
                 // Localhost development
@@ -188,6 +218,7 @@
     <script src="/js/auth.js"></script>
     <script src="/js/app.js"></script>
     <script src="/js/live-view.js"></script>
+    <script src="/js/history.js"></script>
     <script src="/js/approvals.js"></script>
 
     <!-- Service Worker Registration -->
