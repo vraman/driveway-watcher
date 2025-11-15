@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Tuple, Any
 import time
 import numpy as np
 import re
+import uuid
 from app.polygon import is_over_driveway
 from app.email_notifier import EmailNotifier
 from app.sf311_submitter import SF311Submitter
@@ -242,7 +243,8 @@ class ParkingDetector:
         gemma_weight: float = 0.4,            # Weight for Gemma classification (0-1)
         hysteresis_factor: float = 2.0,       # Multiplier for unparking thresholds
         email_notifier: Optional[EmailNotifier] = None,  # Email notifier for driveway alerts
-        sf311_submitter: Optional[SF311Submitter] = None  # SF311 submitter for automated reporting
+        sf311_submitter: Optional[SF311Submitter] = None,  # SF311 submitter for automated reporting
+        detection_callback: Optional[Any] = None  # Callback function for detection tracking
     ):
         """
         Initialize parking detector.
@@ -257,6 +259,7 @@ class ParkingDetector:
             hysteresis_factor: Multiplier for thresholds when unparking (prevents flicker)
             email_notifier: Optional EmailNotifier instance for sending alerts
             sf311_submitter: Optional SF311Submitter instance for automated reporting
+            detection_callback: Optional callback function(vehicle_type, make_model, license_plate, location, status)
         """
         self.motion_threshold = motion_threshold
         self.speed_threshold = speed_threshold
@@ -266,6 +269,7 @@ class ParkingDetector:
         self.hysteresis_factor = hysteresis_factor
         self.email_notifier = email_notifier
         self.sf311_submitter = sf311_submitter
+        self.detection_callback = detection_callback
 
         self.parking_keywords = parking_keywords or [
             'parked', 'parking', 'stationary', 'stopped',
@@ -275,6 +279,8 @@ class ParkingDetector:
         self.tracks: Dict[int, VehicleTrackState] = {}
         self.parking_events: List[Dict[str, Any]] = []  # Log of parking events
         self.gemma_classifications: Dict[int, str] = {}  # Cache Gemma classifications
+        self.session_id = str(uuid.uuid4())[:8]  # Unique session ID to avoid track_id collisions
+        self.tracked_vehicles: set = set()  # Track which vehicles we've already logged to history (session_track_id)
 
     def update(
         self,
@@ -323,6 +329,41 @@ class ParkingDetector:
             track = self.tracks[track_id]
             track.update_position(tuple(map(int, bbox)))
 
+            # Track new vehicles after a few frames (to get make/model/LPR)
+            # Use session_id + track_id to avoid duplicates across pipeline restarts
+            session_track_id = f"{self.session_id}_{track_id}"
+            if session_track_id not in self.tracked_vehicles and len(track.positions) >= 10:
+                # Extract vehicle data
+                make_model = None
+                license_plate = None
+                if vehicle_results:
+                    for vr in vehicle_results:
+                        vr_det = vr.get("detection", {})
+                        if vr_det.get("track_id") == track_id:
+                            make_model = vr.get("make_model", "unknown")
+                            lpr_results = vr.get("lpr", [])
+                            if lpr_results and len(lpr_results) > 0:
+                                license_plate = lpr_results[0].get("text")
+                            break
+
+                # Determine location
+                over_driveway = is_over_driveway(bbox)
+                location = "driveway" if over_driveway else "street"
+
+                # Track this vehicle in history (for drive-by vehicles)
+                if self.detection_callback:
+                    self.detection_callback(
+                        vehicle_type="Vehicle",
+                        make_model=make_model or "Unknown",
+                        license_plate=license_plate or "No plate detected",
+                        location=location,
+                        status="DETECTED",  # Initial detection
+                        frame=frame
+                    )
+
+                self.tracked_vehicles.add(session_track_id)
+                print(f"[Parking] 👀 New vehicle #{track_id} detected ({location}) [session: {self.session_id}]")
+
             # Check parking status (pass Gemma classification)
             gemma_status = self.gemma_classifications.get(track_id)
             parking_status = self._check_parking_status(track, gemma_status)
@@ -364,23 +405,39 @@ class ParkingDetector:
                     }
                     newly_parked.append(event)
                     self.parking_events.append(event)
-                    print(f"[Parking] 🚗 Vehicle #{track_id} PARKED")
 
-                    # Check if vehicle is over driveway and send notifications
-                    if is_over_driveway(bbox):
-                        # Extract vehicle data for notifications
-                        make_model = None
-                        license_plate = None
-                        if vehicle_results:
-                            for vr in vehicle_results:
-                                vr_det = vr.get("detection", {})
-                                if vr_det.get("track_id") == track_id:
-                                    make_model = vr.get("make_model", "unknown")
-                                    lpr_results = vr.get("lpr", [])
-                                    if lpr_results and len(lpr_results) > 0:
-                                        license_plate = lpr_results[0].get("text")
-                                    break
+                    # Extract vehicle data for all parked vehicles
+                    make_model = None
+                    license_plate = None
+                    if vehicle_results:
+                        for vr in vehicle_results:
+                            vr_det = vr.get("detection", {})
+                            if vr_det.get("track_id") == track_id:
+                                make_model = vr.get("make_model", "unknown")
+                                lpr_results = vr.get("lpr", [])
+                                if lpr_results and len(lpr_results) > 0:
+                                    license_plate = lpr_results[0].get("text")
+                                break
 
+                    # Check if vehicle is over driveway
+                    over_driveway = is_over_driveway(bbox)
+                    location = "driveway" if over_driveway else "street"
+
+                    print(f"[Parking] 🚗 Vehicle #{track_id} PARKED ({location})")
+
+                    # Track ALL parked vehicles in web UI history
+                    if self.detection_callback:
+                        self.detection_callback(
+                            vehicle_type="Vehicle",
+                            make_model=make_model or "Unknown",
+                            license_plate=license_plate or "No plate detected",
+                            location=location,
+                            status="PARKED",
+                            frame=frame  # Pass the frame for thumbnail
+                        )
+
+                    # Only send notifications/reports for driveway violations
+                    if over_driveway:
                         # Send email notification
                         if self.email_notifier:
                             print(f"[Parking] 🚨 Vehicle #{track_id} is PARKED over driveway - sending email")
@@ -406,7 +463,20 @@ class ParkingDetector:
             elif state == 'PARKING':
                 # Vehicle is in the process of parking
                 if prev_state == 'MOVING':
-                    print(f"[Parking] 🚙 Vehicle #{track_id} is PARKING (slowing down)")
+                    over_driveway = is_over_driveway(bbox)
+                    location = "driveway" if over_driveway else "street"
+                    print(f"[Parking] 🚙 Vehicle #{track_id} is PARKING (slowing down) at {location}")
+
+                    # Send notification for vehicles slowing down over driveway
+                    if over_driveway and self.email_notifier:
+                        print(f"[Parking] ⚠️  Vehicle #{track_id} is PARKING over driveway - sending notification")
+                        self.email_notifier.send_notification(
+                            track_id=track_id,
+                            state='PARKING',
+                            bbox=bbox,
+                            frame=frame,
+                            scene_description=f"Vehicle is slowing down/parking over driveway"
+                        )
 
                 currently_parked.append({
                     'track_id': track_id,
@@ -584,6 +654,10 @@ class ParkingDetector:
 
         for track_id in to_remove:
             del self.tracks[track_id]
+            # Also remove from tracked_vehicles to allow re-tracking if vehicle returns
+            session_track_id = f"{self.session_id}_{track_id}"
+            if session_track_id in self.tracked_vehicles:
+                self.tracked_vehicles.remove(session_track_id)
 
     def get_stats(self) -> Dict[str, Any]:
         """Get parking detector statistics."""

@@ -155,6 +155,11 @@ function initializeApp() {
         liveView.init();
         liveView.isInitialized = true;
     }
+
+    // Initialize history if available
+    if (typeof initHistory !== 'undefined') {
+        initHistory();
+    }
 }
 
 // Handle enter key in password field

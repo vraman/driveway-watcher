@@ -34,7 +34,7 @@ class ApprovalsClient {
         try {
             console.log('[Approvals] Loading pending detections...');
 
-            const response = await fetch(`${this.apiUrl}/api/detections/pending`);
+            const response = await authenticatedFetch(`${this.apiUrl}/api/detections/pending`);
             const data = await response.json();
 
             console.log(`[Approvals] Loaded ${data.detections.length} pending detections`);
@@ -312,7 +312,7 @@ class ApprovalsClient {
             approveBtn.innerHTML = '<span class="loading-spinner"></span> Filing...';
 
             // Send approval request
-            const response = await fetch(`${this.apiUrl}/api/detections/${detectionId}/approve`, {
+            const response = await authenticatedFetch(`${this.apiUrl}/api/detections/${detectionId}/approve`, {
                 method: 'POST'
             });
 
@@ -360,7 +360,7 @@ class ApprovalsClient {
             console.log('[Approvals] Rejecting detection:', detectionId);
 
             // Send rejection request
-            const response = await fetch(`${this.apiUrl}/api/detections/${detectionId}/reject`, {
+            const response = await authenticatedFetch(`${this.apiUrl}/api/detections/${detectionId}/reject`, {
                 method: 'POST'
             });
 

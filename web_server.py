@@ -18,8 +18,15 @@ import numpy as np
 from datetime import datetime, timedelta
 from pathlib import Path
 import uvicorn
+import os
 
 app = FastAPI(title="Driveway Vision CV Backend")
+
+# Mount static file directories at root level for proper serving
+app.mount("/css", StaticFiles(directory="static/css"), name="css")
+app.mount("/js", StaticFiles(directory="static/js"), name="js")
+app.mount("/icons", StaticFiles(directory="static/icons"), name="icons")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Enable CORS for specific origins only (security)
 # Allows PWA to access CV backend from localhost, local network, and Cloudflare tunnels
@@ -29,7 +36,9 @@ app.add_middleware(
         "http://localhost:5000",
         "http://localhost:5000",  # Your laptop IP
         "https://informational-varied-coat-flowers.trycloudflare.com",  # Old Cloudflare tunnel
-        "https://universal-prozac-uniprotkb-passing.trycloudflare.com",  # Current API tunnel
+        "https://universal-prozac-uniprotkb-passing.trycloudflare.com",  # Old API tunnel
+        "https://distant-define-trains-arrivals.trycloudflare.com",  # Old API tunnel
+        "https://sequences-plastic-food-best.trycloudflare.com",  # Current API tunnel
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
@@ -39,6 +48,10 @@ app.add_middleware(
 # Global frame queue - populated by gstreamer pipeline
 # Thread-safe queue for passing annotated frames from processing to web server
 annotated_frame_queue: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=2)
+
+# Create thumbnails directory
+THUMBNAILS_DIR = Path("static/thumbnails")
+THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Stats tracking
 stats = {
@@ -313,27 +326,67 @@ async def api_stream():
 # ============================================
 
 def add_detection(vehicle_type: str, make_model: str, license_plate: str,
-                 location: str = "driveway", status: str = "detected"):
+                 location: str = "driveway", status: str = "detected",
+                 frame: Optional[np.ndarray] = None):
     """
     Add a detection event to the history.
     Called by the pipeline when vehicles are detected.
+
+    Args:
+        vehicle_type: Type of vehicle
+        make_model: Make and model classification
+        license_plate: License plate text
+        location: Location of detection
+        status: Detection status (PARKED, MOVING, etc.)
+        frame: Optional frame image to save as thumbnail
     """
     with detection_history_lock:
+        detection_id = len(detection_history) + 1
+        thumbnail_filename = None
+
+        # Save thumbnail if frame provided
+        if frame is not None:
+            try:
+                thumbnail_filename = f"detection_{detection_id}_{int(time.time())}.jpg"
+                thumbnail_path = THUMBNAILS_DIR / thumbnail_filename
+
+                # Resize frame to reasonable thumbnail size (320x180)
+                height, width = frame.shape[:2]
+                target_width = 320
+                target_height = int(height * (target_width / width))
+                thumbnail = cv2.resize(frame, (target_width, target_height))
+
+                # Save as JPEG
+                cv2.imwrite(str(thumbnail_path), thumbnail, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                print(f"[WebServer] Saved thumbnail: {thumbnail_filename}")
+            except Exception as e:
+                print(f"[WebServer] Error saving thumbnail: {e}")
+                thumbnail_filename = None
+
         detection = {
-            "id": len(detection_history) + 1,
+            "id": detection_id,
             "timestamp": datetime.now().isoformat(),
             "vehicle_type": vehicle_type,
             "make_model": make_model,
             "license_plate": license_plate,
             "location": location,
-            "status": status
+            "status": status,
+            "thumbnail": thumbnail_filename
         }
 
         detection_history.append(detection)
 
         # Keep only last MAX_DETECTION_HISTORY items
         if len(detection_history) > MAX_DETECTION_HISTORY:
-            detection_history.pop(0)
+            old_detection = detection_history.pop(0)
+            # Clean up old thumbnail
+            if old_detection.get("thumbnail"):
+                try:
+                    old_thumb_path = THUMBNAILS_DIR / old_detection["thumbnail"]
+                    if old_thumb_path.exists():
+                        old_thumb_path.unlink()
+                except Exception as e:
+                    print(f"[WebServer] Error removing old thumbnail: {e}")
 
         # Update stats
         with stats_lock:
