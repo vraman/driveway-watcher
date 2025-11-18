@@ -329,40 +329,14 @@ class ParkingDetector:
             track = self.tracks[track_id]
             track.update_position(tuple(map(int, bbox)))
 
-            # Track new vehicles after a few frames (to get make/model/LPR)
+            # Track new vehicles after a few frames
             # Use session_id + track_id to avoid duplicates across pipeline restarts
             session_track_id = f"{self.session_id}_{track_id}"
             if session_track_id not in self.tracked_vehicles and len(track.positions) >= 10:
-                # Extract vehicle data
-                make_model = None
-                license_plate = None
-                if vehicle_results:
-                    for vr in vehicle_results:
-                        vr_det = vr.get("detection", {})
-                        if vr_det.get("track_id") == track_id:
-                            make_model = vr.get("make_model", "unknown")
-                            lpr_results = vr.get("lpr", [])
-                            if lpr_results and len(lpr_results) > 0:
-                                license_plate = lpr_results[0].get("text")
-                            break
-
-                # Determine location
-                over_driveway = is_over_driveway(bbox)
-                location = "driveway" if over_driveway else "street"
-
-                # Track this vehicle in history (for drive-by vehicles)
-                if self.detection_callback:
-                    self.detection_callback(
-                        vehicle_type="Vehicle",
-                        make_model=make_model or "Unknown",
-                        license_plate=license_plate or "No plate detected",
-                        location=location,
-                        status="DETECTED",  # Initial detection
-                        frame=frame
-                    )
-
                 self.tracked_vehicles.add(session_track_id)
                 print(f"[Parking] 👀 New vehicle #{track_id} detected ({location}) [session: {self.session_id}]")
+                # Note: We don't add to history here - we wait to see if they park or drive by
+                # History entry will be added when they park OR when track is removed (drive-by)
 
             # Check parking status (pass Gemma classification)
             gemma_status = self.gemma_classifications.get(track_id)

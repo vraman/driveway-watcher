@@ -8,6 +8,7 @@ dependencies = [
     "certifi>=2025.10.5",
     "fast-alpr>=0.3.0",
     "fastapi>=0.115.0",
+    "httpx>=0.28.1",
     "numpy>=1.26.4",
     "onnx>=1.19.0",
     "onnxruntime>=1.23.2",

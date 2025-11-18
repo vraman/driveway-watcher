@@ -21,9 +21,17 @@ class LiveViewClient {
         console.log('[LiveView] Connecting to CV backend MJPEG stream...');
         this.videoStatus.textContent = 'Connecting...';
 
-        // Set MJPEG stream as image source
+        // Set MJPEG stream as image source with auth token
         // Add timestamp to prevent caching
-        this.videoFeed.src = `${this.cvBackendUrl}/video_feed?t=${Date.now()}`;
+        const token = getAuthToken();
+        if (!token) {
+            console.error('[LiveView] No auth token available');
+            return;
+        }
+
+        // For MJPEG streams in img tags, we can't set Authorization header directly
+        // So pass the token as a query parameter
+        this.videoFeed.src = `${CONFIG.API_URL}/video_feed?token=${encodeURIComponent(token)}&t=${Date.now()}`;
 
         // Handle image load events
         this.videoFeed.onload = () => {
@@ -44,7 +52,10 @@ class LiveViewClient {
             // Retry connection after 3 seconds
             setTimeout(() => {
                 console.log('[LiveView] Retrying connection...');
-                this.videoFeed.src = `${this.cvBackendUrl}/video_feed?t=${Date.now()}`;
+                const token = getAuthToken();
+                if (token) {
+                    this.videoFeed.src = `${CONFIG.API_URL}/video_feed?token=${encodeURIComponent(token)}&t=${Date.now()}`;
+                }
             }, 3000);
         };
 
@@ -56,7 +67,7 @@ class LiveViewClient {
         // Poll every 2 seconds
         this.statusCheckInterval = setInterval(async () => {
             try {
-                const response = await fetch(`${this.cvBackendUrl}/stats`);
+                const response = await authenticatedFetch(`${CONFIG.API_URL}/stats`);
                 if (response.ok) {
                     const data = await response.json();
 

@@ -20,8 +20,9 @@ from typing import Dict, List, Optional, Set
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request, Header
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+import httpx
 from pydantic import BaseModel
 
 # Load environment variables from .env file
@@ -228,15 +229,24 @@ async def auth_middleware(request: Request, call_next):
         path == "/"):
         return await call_next(request)
 
-    # Check for auth token
+    # Check for auth token in header OR query param (for img tags like video_feed)
+    token = None
+
+    # Try Authorization header first
     auth_header = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
+    if auth_header and auth_header.startswith("Bearer "):
+        token = auth_header.replace("Bearer ", "")
+
+    # For video feed and thumbnails, also check query param (img tags can't send headers)
+    if not token and (path == "/video_feed" or path.startswith("/static/thumbnails/")):
+        token = request.query_params.get("token")
+
+    if not token:
         return JSONResponse(
             {"error": "Unauthorized", "message": "Please login"},
             status_code=401
         )
 
-    token = auth_header.replace("Bearer ", "")
     logger.debug(f"Checking token: {token[:20]}... | Valid tokens count: {len(VALID_TOKENS)}")
     if not is_valid_token(token):
         logger.warning(f"Invalid token attempt: {token[:20]}...")
@@ -669,6 +679,68 @@ async def health_check():
             "cv_backend": manager.cv_backend is not None
         }
     }
+
+
+# ============================================
+# Proxy endpoints to CV backend (port 8000)
+# ============================================
+
+CV_BACKEND_URL = "http://localhost:8000"
+
+@app.get("/video_feed")
+async def proxy_video_feed():
+    """Proxy video feed from CV backend."""
+    async def generate():
+        # Use a longer timeout for streaming video
+        # Add keepalive for Cloudflare tunnel compatibility
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream("GET", f"{CV_BACKEND_URL}/video_feed") as response:
+                async for chunk in response.aiter_raw():
+                    yield chunk
+
+    return StreamingResponse(
+        generate(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # Disable nginx buffering if behind proxy
+        }
+    )
+
+@app.get("/api/detections")
+async def proxy_detections(limit: int = 50, hours: int = 24):
+    """Proxy detection history from CV backend."""
+    async with httpx.AsyncClient() as client:
+        response = await client.get(
+            f"{CV_BACKEND_URL}/api/detections",
+            params={"limit": limit, "hours": hours}
+        )
+        return JSONResponse(content=response.json())
+
+@app.get("/api/status")
+async def proxy_status():
+    """Proxy status from CV backend."""
+    async with httpx.AsyncClient() as client:
+        response = await client.get(f"{CV_BACKEND_URL}/api/status")
+        return JSONResponse(content=response.json())
+
+@app.get("/stats")
+async def proxy_stats():
+    """Proxy stats from CV backend."""
+    async with httpx.AsyncClient() as client:
+        response = await client.get(f"{CV_BACKEND_URL}/stats")
+        return JSONResponse(content=response.json())
+
+@app.get("/static/thumbnails/{filename}")
+async def proxy_thumbnail(filename: str):
+    """Proxy thumbnail image from CV backend."""
+    async with httpx.AsyncClient() as client:
+        response = await client.get(f"{CV_BACKEND_URL}/static/thumbnails/{filename}")
+        return StreamingResponse(
+            iter([response.content]),
+            media_type=response.headers.get("content-type", "image/jpeg")
+        )
 
 
 # Serve static PWA files (MUST be last - catches all unmatched routes)

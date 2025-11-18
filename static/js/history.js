@@ -16,9 +16,9 @@ let hasMoreItems = true;
  */
 async function fetchHistory(limit = ITEMS_PER_PAGE, offset = 0) {
     try {
-        const url = `${CONFIG.CV_BACKEND_URL}/api/detections?limit=${limit}`;
+        const url = `${CONFIG.API_URL}/api/detections?limit=${limit}`;
         console.log('[History] Fetching from:', url);
-        const response = await fetch(url);
+        const response = await authenticatedFetch(url);
 
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
@@ -92,9 +92,10 @@ function createHistoryCard(detection) {
         statusClass += ' pending';
     }
 
-    // Build thumbnail URL from filename
-    const thumbnailSrc = detection.thumbnail
-        ? `${CONFIG.CV_BACKEND_URL}/static/thumbnails/${detection.thumbnail}`
+    // Build thumbnail URL from filename with auth token
+    const token = getAuthToken();
+    const thumbnailSrc = detection.thumbnail && token
+        ? `${CONFIG.API_URL}/static/thumbnails/${detection.thumbnail}?token=${encodeURIComponent(token)}`
         : null;
 
     card.innerHTML = `
