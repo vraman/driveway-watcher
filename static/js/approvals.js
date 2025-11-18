@@ -26,7 +26,7 @@ class ApprovalsClient {
         // Load pending detections first
         await this.loadPendingDetections();
 
-        // Then connect to WebSocket for real-time updates
+        // Connect to WebSocket for real-time updates
         this.connect();
     }
 

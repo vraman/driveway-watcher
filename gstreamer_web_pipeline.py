@@ -59,7 +59,7 @@ NORMAL_RUN_TIMEOUT = 60.0
 SCENE_DESC_CHECK_TIMEOUT = 10.0
 
 # Web server configuration
-WEB_SERVER_PORT = 8000
+WEB_SERVER_PORT = 5000
 WEB_SERVER_HOST = "0.0.0.0"
 
 # Tracking configuration

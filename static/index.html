@@ -193,10 +193,10 @@
             const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
             if (isCloudflare) {
-                // Using Cloudflare tunnels (for iOS HTTPS notifications)
+                // Using Cloudflare tunnel - everything on same origin now
                 return {
                     API_URL: window.location.origin,
-                    CV_BACKEND_URL: 'https://photograph-satisfaction-salvation-menus.trycloudflare.com'
+                    CV_BACKEND_URL: window.location.origin
                 };
             } else if (isLocalhost) {
                 // Localhost development
