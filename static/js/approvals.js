@@ -112,6 +112,14 @@ class ApprovalsClient {
                     this.handleCompleted(message.detection_id, message.result);
                     break;
 
+                case 'detection_added':
+                case 'detection_updated':
+                    // Forward to history module if it exists
+                    if (typeof window.handleHistoryUpdate === 'function') {
+                        window.handleHistoryUpdate(message);
+                    }
+                    break;
+
                 default:
                     console.warn('[Approvals] Unknown message type:', message.type);
             }

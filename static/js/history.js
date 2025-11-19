@@ -76,6 +76,7 @@ function renderHistory(detections, append = false) {
 function createHistoryCard(detection) {
     const card = document.createElement('div');
     card.className = 'history-card';
+    card.setAttribute('data-detection-id', detection.id);
 
     // Format timestamp
     const timestamp = formatTimestamp(detection.timestamp);
@@ -92,10 +93,11 @@ function createHistoryCard(detection) {
         statusClass += ' pending';
     }
 
-    // Build thumbnail URL from filename with auth token
+    // Build thumbnail URL from filename with auth token and cache-busting timestamp
     const token = getAuthToken();
+    const cacheBuster = Date.now(); // Force reload on update
     const thumbnailSrc = detection.thumbnail && token
-        ? `${CONFIG.API_URL}/static/thumbnails/${detection.thumbnail}?token=${encodeURIComponent(token)}`
+        ? `${CONFIG.API_URL}/static/thumbnails/${detection.thumbnail}?token=${encodeURIComponent(token)}&t=${cacheBuster}`
         : null;
 
     card.innerHTML = `
@@ -137,8 +139,8 @@ function createHistoryCard(detection) {
                 </div>
 
                 <div class="history-detail">
-                    <span class="detail-label">Status</span>
-                    <span class="detail-value">${detection.status}</span>
+                    <span class="detail-label">State</span>
+                    <span class="detail-value vehicle-state-${(detection.status || 'detected').toLowerCase()}">${detection.status || 'DETECTED'}</span>
                 </div>
             </div>
         </div>
@@ -275,6 +277,39 @@ function initHistory() {
     // Start auto-refresh
     startHistoryAutoRefresh();
 }
+
+/**
+ * Handle real-time detection updates from WebSocket
+ * @param {Object} message - WebSocket message with type and detection
+ */
+window.handleHistoryUpdate = function(message) {
+    console.log('[History] Received real-time update:', message.type);
+
+    const historyList = document.getElementById('history-list');
+    if (!historyList) return;
+
+    const detection = message.detection;
+
+    if (message.type === 'detection_added') {
+        // New detection - add card at the top
+        console.log('[History] Adding new detection:', detection.id);
+        const card = createHistoryCard(detection);
+        historyList.insertBefore(card, historyList.firstChild);
+    } else if (message.type === 'detection_updated') {
+        // Update existing detection
+        console.log('[History] Updating detection:', detection.id);
+        const existingCard = historyList.querySelector(`[data-detection-id="${detection.id}"]`);
+
+        if (existingCard) {
+            // Replace existing card
+            const newCard = createHistoryCard(detection);
+            existingCard.replaceWith(newCard);
+        } else {
+            // Card not found, might be off-screen, just refresh later
+            console.log('[History] Detection not in current view, will refresh on next cycle');
+        }
+    }
+};
 
 // Module loaded
 console.log('[History] Module loaded');

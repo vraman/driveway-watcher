@@ -171,7 +171,10 @@ class DogDetector:
                         license_plate="",
                         location=location,
                         status="DETECTED",
-                        frame=frame
+                        frame=frame,
+                        track_id=track_id,
+                        session_id=self.session_id,
+                        bbox=bbox
                     )
 
                 self.tracked_dogs.add(session_track_id)
@@ -210,6 +213,20 @@ class DogDetector:
                     location = "driveway" if over_driveway else "street"
 
                     print(f"[Dog] 💩 Dog #{track_id} STOPPED ({location})")
+
+                    # Update detection status to STOPPED
+                    if self.detection_callback:
+                        self.detection_callback(
+                            vehicle_type="Dog",
+                            make_model="",
+                            license_plate="",
+                            location=location,
+                            status="STOPPED",
+                            frame=frame,
+                            track_id=track_id,
+                            session_id=self.session_id,
+                            bbox=bbox
+                        )
 
                     # Send notification if stopped in driveway
                     if over_driveway and self.email_notifier:

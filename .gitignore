@@ -15,7 +15,9 @@ wheels/
 # Generated artifacts
 annotated_frame.jpg
 temp_vehicle.jpg
+test_vehicle.jpg
 tmp_crops/
+static/thumbnails/
 
 # Downloaded model weights (large files)
 model/*.pth

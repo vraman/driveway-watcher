@@ -329,15 +329,6 @@ class ParkingDetector:
             track = self.tracks[track_id]
             track.update_position(tuple(map(int, bbox)))
 
-            # Track new vehicles after a few frames
-            # Use session_id + track_id to avoid duplicates across pipeline restarts
-            session_track_id = f"{self.session_id}_{track_id}"
-            if session_track_id not in self.tracked_vehicles and len(track.positions) >= 10:
-                self.tracked_vehicles.add(session_track_id)
-                print(f"[Parking] 👀 New vehicle #{track_id} detected ({location}) [session: {self.session_id}]")
-                # Note: We don't add to history here - we wait to see if they park or drive by
-                # History entry will be added when they park OR when track is removed (drive-by)
-
             # Check parking status (pass Gemma classification)
             gemma_status = self.gemma_classifications.get(track_id)
             parking_status = self._check_parking_status(track, gemma_status)
@@ -355,6 +346,45 @@ class ParkingDetector:
             # Debug: log state transitions
             if prev_state != state:
                 print(f"[Parking] 🔄 Vehicle #{track_id} state transition: {prev_state} → {state}")
+
+            # Track new vehicles and add initial detection with correct state
+            # Use session_id + track_id to avoid duplicates across pipeline restarts
+            session_track_id = f"{self.session_id}_{track_id}"
+            if session_track_id not in self.tracked_vehicles and len(track.positions) >= 10:
+                # Extract vehicle data
+                make_model = None
+                license_plate = None
+                if vehicle_results:
+                    for vr in vehicle_results:
+                        vr_det = vr.get("detection", {})
+                        if vr_det.get("track_id") == track_id:
+                            make_model = vr.get("make_model", "unknown")
+                            lpr_results = vr.get("lpr", [])
+                            if lpr_results and len(lpr_results) > 0:
+                                license_plate = lpr_results[0].get("text")
+                            break
+
+                # Determine location
+                over_driveway = is_over_driveway(bbox)
+                location = "driveway" if over_driveway else "street"
+
+                # Add initial detection to history with CURRENT state (not hardcoded MOVING)
+                if self.detection_callback:
+                    self.detection_callback(
+                        vehicle_type="Vehicle",
+                        make_model=make_model or "Unknown",
+                        license_plate=license_plate or "No plate detected",
+                        location=location,
+                        status=state,  # Use current state, not hardcoded
+                        frame=frame,
+                        track_id=track_id,
+                        session_id=self.session_id,
+                        bbox=bbox,
+                        vehicle_results=vehicle_results
+                    )
+
+                self.tracked_vehicles.add(session_track_id)
+                print(f"[Parking] 👀 New vehicle #{track_id} detected ({location}) in state {state} [session: {self.session_id}]")
 
             # Update track state
             track.state = state
@@ -407,7 +437,11 @@ class ParkingDetector:
                             license_plate=license_plate or "No plate detected",
                             location=location,
                             status="PARKED",
-                            frame=frame  # Pass the frame for thumbnail
+                            frame=frame,  # Pass the frame for thumbnail
+                            track_id=track_id,
+                            session_id=self.session_id,
+                            bbox=bbox,
+                            vehicle_results=vehicle_results
                         )
 
                     # Only send notifications/reports for driveway violations
@@ -440,6 +474,34 @@ class ParkingDetector:
                     over_driveway = is_over_driveway(bbox)
                     location = "driveway" if over_driveway else "street"
                     print(f"[Parking] 🚙 Vehicle #{track_id} is PARKING (slowing down) at {location}")
+
+                    # Extract vehicle data for parking vehicles
+                    make_model = None
+                    license_plate = None
+                    if vehicle_results:
+                        for vr in vehicle_results:
+                            vr_det = vr.get("detection", {})
+                            if vr_det.get("track_id") == track_id:
+                                make_model = vr.get("make_model", "unknown")
+                                lpr_results = vr.get("lpr", [])
+                                if lpr_results and len(lpr_results) > 0:
+                                    license_plate = lpr_results[0].get("text")
+                                break
+
+                    # Update detection status to PARKING
+                    if self.detection_callback:
+                        self.detection_callback(
+                            vehicle_type="Vehicle",
+                            make_model=make_model or "Unknown",
+                            license_plate=license_plate or "No plate detected",
+                            location=location,
+                            status="PARKING",
+                            frame=frame,
+                            track_id=track_id,
+                            session_id=self.session_id,
+                            bbox=bbox,
+                            vehicle_results=vehicle_results
+                        )
 
                     # Send notification for vehicles slowing down over driveway
                     if over_driveway and self.email_notifier:

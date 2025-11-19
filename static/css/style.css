@@ -902,6 +902,10 @@ body {
     .history-card {
         margin-bottom: 0;
     }
+
+    .history-card-thumbnail {
+        height: 280px;
+    }
 }
 
 /* History Card Thumbnail */
@@ -985,4 +989,26 @@ body {
 .driveway-alert {
     color: var(--danger-color);
     font-weight: 600;
+}
+
+/* Vehicle state styling - matches bounding box colors */
+.vehicle-state-moving {
+    color: #22c55e; /* Green - matches BBOX_COLOR */
+    font-weight: 700;
+}
+
+.vehicle-state-parking {
+    color: #ffa500; /* Orange - matches PARKING_COLOR */
+    font-weight: 700;
+}
+
+.vehicle-state-parked {
+    color: #ff0000; /* Red - matches PARKED_COLOR */
+    font-weight: 700;
+}
+
+.vehicle-state-detected,
+.vehicle-state-stopped {
+    color: #3b82f6; /* Blue for dogs */
+    font-weight: 700;
 }
