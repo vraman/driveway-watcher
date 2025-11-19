@@ -27,8 +27,10 @@ import asyncio
 import sqlite3
 import uuid
 import logging
+import base64
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
+from app.frame_annotator import FrameAnnotator
 
 # Load environment variables
 load_dotenv()
@@ -226,6 +228,9 @@ class ActionResult(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize database on startup."""
+    global main_event_loop
+    main_event_loop = asyncio.get_running_loop()
+    logger.info(f"Stored main event loop reference for WebSocket broadcasts")
     init_db()
     yield
 
@@ -331,6 +336,12 @@ annotated_frame_queue: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=2)
 THUMBNAILS_DIR = Path("static/thumbnails")
 THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
 
+# Initialize frame annotator for thumbnail annotations
+frame_annotator = FrameAnnotator()
+
+# Store reference to event loop for WebSocket broadcasts from worker threads
+main_event_loop = None
+
 # Stats tracking
 stats = {
     "fps": 0,
@@ -421,72 +432,228 @@ def generate_frames():
 
 def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                  location: str = "driveway", status: str = "detected",
-                 frame: Optional[np.ndarray] = None):
+                 frame: Optional[np.ndarray] = None, track_id: Optional[int] = None,
+                 session_id: Optional[str] = None, bbox: Optional[tuple] = None,
+                 vehicle_results: Optional[List[Dict]] = None):
     """
-    Add a detection event to the history.
-    Called by the pipeline when vehicles are detected.
+    Add or update a detection event in the history.
+    Called by the pipeline when vehicles are detected or their state changes.
 
     Args:
         vehicle_type: Type of vehicle
         make_model: Make and model classification
         license_plate: License plate text
         location: Location of detection
-        status: Detection status (PARKED, MOVING, etc.)
+        status: Detection status (PARKED, PARKING, MOVING, etc.)
         frame: Optional frame image to save as thumbnail
+        track_id: Track ID from object tracking (for updating existing entries)
+        session_id: Session ID to create unique track identifier
+        bbox: Optional bounding box (x1, y1, x2, y2) for annotation
+        vehicle_results: Optional vehicle detection results for full annotation
     """
     with detection_history_lock:
-        detection_id = len(detection_history) + 1
-        thumbnail_filename = None
+        # Create unique track identifier
+        unique_track_id = f"{session_id}_{track_id}" if session_id and track_id else None
 
-        # Save thumbnail if frame provided
-        if frame is not None:
-            try:
-                thumbnail_filename = f"detection_{detection_id}_{int(time.time())}.jpg"
-                thumbnail_path = THUMBNAILS_DIR / thumbnail_filename
+        # Try to find existing detection for this track
+        existing_detection = None
+        if unique_track_id:
+            for detection in detection_history:
+                if detection.get("track_id") == unique_track_id:
+                    existing_detection = detection
+                    break
 
-                # Resize frame to reasonable thumbnail size (320x180)
-                height, width = frame.shape[:2]
-                target_width = 320
-                target_height = int(height * (target_width / width))
-                thumbnail = cv2.resize(frame, (target_width, target_height))
+        if existing_detection:
+            # Update existing detection
+            existing_detection["status"] = status
+            existing_detection["location"] = location
+            existing_detection["timestamp"] = datetime.now().isoformat()
 
-                # Save as JPEG
-                cv2.imwrite(str(thumbnail_path), thumbnail, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                print(f"[WebServer] Saved thumbnail: {thumbnail_filename}")
-            except Exception as e:
-                print(f"[WebServer] Error saving thumbnail: {e}")
-                thumbnail_filename = None
+            # Update thumbnail if new frame provided
+            if frame is not None:
+                # Delete old thumbnail
+                if existing_detection.get("thumbnail"):
+                    try:
+                        old_thumb_path = THUMBNAILS_DIR / existing_detection["thumbnail"]
+                        if old_thumb_path.exists():
+                            old_thumb_path.unlink()
+                    except Exception as e:
+                        print(f"[WebServer] Error removing old thumbnail: {e}")
 
-        detection = {
-            "id": detection_id,
-            "timestamp": datetime.now().isoformat(),
-            "vehicle_type": vehicle_type,
-            "make_model": make_model,
-            "license_plate": license_plate,
-            "location": location,
-            "status": status,
-            "thumbnail": thumbnail_filename
-        }
-
-        detection_history.append(detection)
-
-        # Keep only last MAX_DETECTION_HISTORY items
-        if len(detection_history) > MAX_DETECTION_HISTORY:
-            old_detection = detection_history.pop(0)
-            # Clean up old thumbnail
-            if old_detection.get("thumbnail"):
+                # Save new thumbnail with annotations
                 try:
-                    old_thumb_path = THUMBNAILS_DIR / old_detection["thumbnail"]
-                    if old_thumb_path.exists():
-                        old_thumb_path.unlink()
+                    # Annotate frame with bounding box before saving
+                    annotated_frame = frame.copy()
+                    if bbox is not None and track_id is not None:
+                        # Create detection dict for annotator
+                        detection_for_annotator = {
+                            'bbox': bbox,
+                            'cls_name': vehicle_type,
+                            'confidence': 1.0,
+                            'track_id': track_id
+                        }
+
+                        # Determine parking status for color coding
+                        parking_status = None
+                        if status in ['PARKED', 'PARKING']:
+                            parking_status = {
+                                'currently_parked': [{
+                                    'track_id': track_id,
+                                    'state': status
+                                }]
+                            }
+
+                        # Annotate frame
+                        annotated_frame = frame_annotator.annotate_frame(
+                            frame=annotated_frame,
+                            detections=[detection_for_annotator],
+                            vehicle_results=vehicle_results,
+                            parking_status=parking_status
+                        )
+
+                    thumbnail_filename = f"detection_{existing_detection['id']}_{int(time.time())}.jpg"
+                    thumbnail_path = THUMBNAILS_DIR / thumbnail_filename
+
+                    height, width = annotated_frame.shape[:2]
+                    target_width = 320
+                    target_height = int(height * (target_width / width))
+                    thumbnail = cv2.resize(annotated_frame, (target_width, target_height))
+
+                    cv2.imwrite(str(thumbnail_path), thumbnail, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    existing_detection["thumbnail"] = thumbnail_filename
+                    print(f"[WebServer] Updated thumbnail: {thumbnail_filename}")
                 except Exception as e:
-                    print(f"[WebServer] Error removing old thumbnail: {e}")
+                    print(f"[WebServer] Error saving thumbnail: {e}")
+
+            print(f"[WebServer] Detection updated: {vehicle_type} {make_model} ({license_plate}) - {status}")
+
+            # Broadcast update to connected clients (schedule in event loop)
+            if main_event_loop is not None:
+                try:
+                    asyncio.run_coroutine_threadsafe(
+                        manager.broadcast_to_phones({
+                            "type": "detection_updated",
+                            "detection": {
+                                "id": existing_detection["id"],
+                                "timestamp": existing_detection["timestamp"],
+                                "vehicle_type": existing_detection["vehicle_type"],
+                                "make_model": existing_detection["make_model"],
+                                "license_plate": existing_detection["license_plate"],
+                                "location": existing_detection["location"],
+                                "status": existing_detection["status"],
+                                "thumbnail": existing_detection["thumbnail"]
+                            }
+                        }),
+                        main_event_loop
+                    )
+                except Exception as e:
+                    print(f"[WebServer] Error broadcasting update: {e}")
+        else:
+            # Create new detection
+            detection_id = len(detection_history) + 1
+            thumbnail_filename = None
+
+            # Save thumbnail if frame provided
+            if frame is not None:
+                try:
+                    # Annotate frame with bounding box before saving
+                    annotated_frame = frame.copy()
+                    if bbox is not None and track_id is not None:
+                        # Create detection dict for annotator
+                        detection_for_annotator = {
+                            'bbox': bbox,
+                            'cls_name': vehicle_type,
+                            'confidence': 1.0,
+                            'track_id': track_id
+                        }
+
+                        # Determine parking status for color coding
+                        parking_status = None
+                        if status in ['PARKED', 'PARKING']:
+                            parking_status = {
+                                'currently_parked': [{
+                                    'track_id': track_id,
+                                    'state': status
+                                }]
+                            }
+
+                        # Annotate frame
+                        annotated_frame = frame_annotator.annotate_frame(
+                            frame=annotated_frame,
+                            detections=[detection_for_annotator],
+                            vehicle_results=vehicle_results,
+                            parking_status=parking_status
+                        )
+
+                    thumbnail_filename = f"detection_{detection_id}_{int(time.time())}.jpg"
+                    thumbnail_path = THUMBNAILS_DIR / thumbnail_filename
+
+                    # Resize frame to reasonable thumbnail size (320x180)
+                    height, width = annotated_frame.shape[:2]
+                    target_width = 320
+                    target_height = int(height * (target_width / width))
+                    thumbnail = cv2.resize(annotated_frame, (target_width, target_height))
+
+                    # Save as JPEG
+                    cv2.imwrite(str(thumbnail_path), thumbnail, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    print(f"[WebServer] Saved thumbnail: {thumbnail_filename}")
+                except Exception as e:
+                    print(f"[WebServer] Error saving thumbnail: {e}")
+                    thumbnail_filename = None
+
+            detection = {
+                "id": detection_id,
+                "timestamp": datetime.now().isoformat(),
+                "vehicle_type": vehicle_type,
+                "make_model": make_model,
+                "license_plate": license_plate,
+                "location": location,
+                "status": status,
+                "thumbnail": thumbnail_filename,
+                "track_id": unique_track_id  # Store track_id for future updates
+            }
+
+            detection_history.append(detection)
+
+            # Keep only last MAX_DETECTION_HISTORY items
+            if len(detection_history) > MAX_DETECTION_HISTORY:
+                old_detection = detection_history.pop(0)
+                # Clean up old thumbnail
+                if old_detection.get("thumbnail"):
+                    try:
+                        old_thumb_path = THUMBNAILS_DIR / old_detection["thumbnail"]
+                        if old_thumb_path.exists():
+                            old_thumb_path.unlink()
+                    except Exception as e:
+                        print(f"[WebServer] Error removing old thumbnail: {e}")
+
+            print(f"[WebServer] Detection added: {vehicle_type} {make_model} ({license_plate}) - {status}")
+
+            # Broadcast new detection to connected clients (schedule in event loop)
+            if main_event_loop is not None:
+                try:
+                    asyncio.run_coroutine_threadsafe(
+                        manager.broadcast_to_phones({
+                            "type": "detection_added",
+                            "detection": {
+                                "id": detection["id"],
+                                "timestamp": detection["timestamp"],
+                                "vehicle_type": detection["vehicle_type"],
+                                "make_model": detection["make_model"],
+                                "license_plate": detection["license_plate"],
+                                "location": detection["location"],
+                                "status": detection["status"],
+                                "thumbnail": detection["thumbnail"]
+                            }
+                        }),
+                        main_event_loop
+                    )
+                except Exception as e:
+                    print(f"[WebServer] Error broadcasting new detection: {e}")
 
         # Update stats
         with stats_lock:
             stats["detections"] = len(detection_history)
-
-    print(f"[WebServer] Detection added: {vehicle_type} {make_model} ({license_plate})")
 
 # ============================================
 # Web Interface
@@ -613,7 +780,7 @@ async def health_check():
 async def api_detections(limit: int = 20, hours: int = 24):
     """
     GET /api/detections?limit=10&hours=24
-    Returns recent detection events from in-memory history.
+    Returns recent detection events from database.
 
     Query params:
     - limit: Max number of detections to return (default: 20)
@@ -623,36 +790,64 @@ async def api_detections(limit: int = 20, hours: int = 24):
     {
         "detections": [
             {
-                "id": int,
+                "id": str,
                 "timestamp": str,
                 "vehicle_type": str,
                 "make_model": str,
                 "license_plate": str,
                 "location": str,
-                "status": str
+                "status": str,
+                "approval_status": str,
+                "thumbnail": str
             }
         ],
         "total": int,
-        "limit": int
+        "limit": limit
     }
     """
-    cutoff_time = datetime.now() - timedelta(hours=hours)
+    cutoff_time = (datetime.now() - timedelta(hours=hours)).isoformat()
 
-    with detection_history_lock:
-        # Filter by time window
-        recent_detections = [
-            d for d in detection_history
-            if datetime.fromisoformat(d["timestamp"]) > cutoff_time
-        ]
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
 
-        # Limit results
-        limited_detections = recent_detections[-limit:]
+    cursor.execute("""
+        SELECT id, timestamp, vehicle_make_model, license_plate,
+               scene_description, approval_status, action_status
+        FROM detections
+        WHERE timestamp > ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+    """, (cutoff_time, limit))
 
-        return {
-            "detections": limited_detections,
-            "total": len(recent_detections),
-            "limit": limit
-        }
+    rows = cursor.fetchall()
+    cursor.execute("SELECT COUNT(*) FROM detections WHERE timestamp > ?", (cutoff_time,))
+    total = cursor.fetchone()[0]
+    conn.close()
+
+    detections = []
+    for row in rows:
+        vehicle_make_model = row[2] or ""
+
+        # Generate thumbnail filename from detection ID
+        thumbnail = f"{row[0]}.jpg"
+
+        detections.append({
+            "id": row[0],
+            "timestamp": row[1],
+            "vehicle_type": "Vehicle",  # Default to Vehicle
+            "make_model": vehicle_make_model,
+            "license_plate": row[3] or "No plate detected",
+            "location": "driveway",  # Default location
+            "status": row[6] or "DETECTED",  # action_status or default
+            "approval_status": row[5],  # approval_status (pending/approved/rejected)
+            "thumbnail": thumbnail
+        })
+
+    return {
+        "detections": detections,
+        "total": total,
+        "limit": limit
+    }
 
 @app.get('/api/latest-frame')
 async def api_latest_frame():
@@ -788,6 +983,24 @@ async def create_detection(detection: DetectionCreate):
 
     conn.commit()
     conn.close()
+
+    # Save thumbnail to disk
+    if detection.image_base64:
+        try:
+            # Decode base64 image
+            image_data = base64.b64decode(detection.image_base64)
+
+            # Save thumbnail with detection ID as filename
+            thumbnail_dir = Path("static/thumbnails")
+            thumbnail_dir.mkdir(parents=True, exist_ok=True)
+            thumbnail_path = thumbnail_dir / f"{detection_id}.jpg"
+
+            with open(thumbnail_path, "wb") as f:
+                f.write(image_data)
+
+            logger.info(f"Saved thumbnail: {thumbnail_path}")
+        except Exception as e:
+            logger.error(f"Failed to save thumbnail for {detection_id}: {e}")
 
     # Broadcast to phone clients
     detection_data = {
@@ -1120,13 +1333,13 @@ __all__ = ['app', 'annotated_frame_queue', 'add_detection', 'run_server']
 # Server Entry Point
 # ============================================
 
-def run_server(host='0.0.0.0', port=5000, debug=False):
+def run_server(host='0.0.0.0', port=8000, debug=False):
     """
     Run the FastAPI web server using uvicorn.
 
     Args:
         host: Host address to bind to (default: 0.0.0.0 for all interfaces)
-        port: Port number (default: 5000)
+        port: Port number (default: 8000)
         debug: Enable debug mode (reloading, etc.)
     """
     logger.info(f"Starting Unified Backend on http://{host}:{port}")

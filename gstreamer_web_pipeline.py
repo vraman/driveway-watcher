@@ -59,7 +59,7 @@ NORMAL_RUN_TIMEOUT = 60.0
 SCENE_DESC_CHECK_TIMEOUT = 10.0
 
 # Web server configuration
-WEB_SERVER_PORT = 5000
+WEB_SERVER_PORT = 8000
 WEB_SERVER_HOST = "0.0.0.0"
 
 # Tracking configuration
@@ -154,7 +154,7 @@ def yolo_worker():
     vehicle_cache = VehicleResultCache(expiry_seconds=CACHE_EXPIRY_SECONDS)
 
     # Initialize API client for real-time approval workflow
-    api_backend_url = os.getenv('API_BACKEND_URL', 'http://localhost:5000')
+    api_backend_url = os.getenv('API_BACKEND_URL', 'http://localhost:8000')
     approval_required = os.getenv('APPROVAL_REQUIRED', 'true').lower() == 'true'
 
     # Track which detections have been submitted to API
@@ -181,6 +181,7 @@ def yolo_worker():
             neighborhood=os.getenv('SF311_NEIGHBORHOOD'),
             contact_name=os.getenv('SF311_CONTACT_NAME'),
             contact_email=os.getenv('SF311_CONTACT_EMAIL'),
+            contact_phone=os.getenv('SF311_CONTACT_PHONE'),
             cooldown_seconds=300.0,  # 5 minutes between reports for same vehicle
             headless=os.getenv('SF311_HEADLESS', 'true').lower() == 'true',
         )
@@ -281,6 +282,7 @@ def yolo_worker():
         vehicle_detections = detections  # All detections are vehicles when tracking
 
         # Track dogs (class 16 in COCO)
+        dog_detections = []
         if ENABLE_TRACKING:
             dog_detections = track_objects(frame, persist=True, classes=[16])
             print(f"[YOLO Worker] Found {len(dog_detections)} dog tracks")
@@ -429,9 +431,11 @@ def yolo_worker():
             parking_status = parking_detector.update(detections, scene_description, frame, vehicle_results)
 
         # Annotate frame with all detection results (BEFORE submission)
+        # Combine vehicle and dog detections for annotation
+        all_detections = detections + dog_detections
         annotated_frame = annotator.annotate_frame(
             frame=frame,
-            detections=detections,
+            detections=all_detections,
             vehicle_results=vehicle_results,
             scene_description=scene_description,
             driveway_poly=driveway_poly,
@@ -442,7 +446,18 @@ def yolo_worker():
         if parking_detector is not None and parking_status and parking_status['newly_parked']:
             for event in parking_status['newly_parked']:
                 track_id = event['track_id']
-                print(f"[Parking] 🅿️  NEW: Vehicle #{track_id} parked")
+                bbox = event.get('bbox')
+
+                # Check if vehicle is over driveway - only submit approvals for driveway violations
+                if bbox is None:
+                    continue
+
+                over_driveway = is_over_driveway(bbox)
+                if not over_driveway:
+                    print(f"[Parking] Vehicle #{track_id} parked on street - skipping approval")
+                    continue
+
+                print(f"[Parking] 🅿️  NEW: Vehicle #{track_id} parked in DRIVEWAY - submitting for approval")
 
                 # Submit to API backend for approval workflow
                 if api_client and track_id not in submitted_detections:

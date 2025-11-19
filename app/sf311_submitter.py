@@ -841,13 +841,20 @@ class SF311Submitter:
         try:
             submit_btn = page.get_by_role("button", name="Submit", exact=False)
             if submit_btn.is_visible(timeout=2000):
-                print("[SF311] ⚠️  TEST MODE: Submit button found but NOT clicking (review form manually)")
-                print("[SF311] Browser will stay open for 30 seconds for manual review")
-                page.wait_for_timeout(30000)  # Keep browser open for 30 seconds
-                # COMMENTED OUT FOR TESTING - UNCOMMENT TO ENABLE ACTUAL SUBMISSION:
+                print("\n" + "="*70)
+                print("[SF311] ⚠️  MANUAL REVIEW MODE")
+                print("[SF311] Form has been filled out and is ready to submit")
+                print("[SF311] Browser will stay open for 5 MINUTES for manual review")
+                print("[SF311] Please review the form and click Submit manually if correct")
+                print("="*70 + "\n")
+
+                # Keep browser open for 5 minutes for manual review
+                page.wait_for_timeout(300000)  # 5 minutes = 300000 ms
+
+                # COMMENTED OUT FOR MANUAL SUBMISSION MODE
+                # Uncomment the lines below to enable automatic submission:
                 # submit_btn.click()
                 # page.wait_for_timeout(3000)
-
                 # # Check for success confirmation
                 # try:
                 #     if page.get_by_text("Thank you", exact=False).is_visible(timeout=5000):
@@ -859,8 +866,7 @@ class SF311Submitter:
                 # except Exception:
                 #     pass
 
-                # Assume success if no error (TEST MODE - would be True after actual submit)
-                print("[SF311] TEST MODE: Form filled successfully (not submitted)")
+                print("[SF311] Manual review period ended - closing browser")
                 return True
         except Exception as e:
             print(f"[SF311] Submit button not found or error: {e}")
