@@ -386,8 +386,8 @@ def generate_frames():
 
     while True:
         try:
-            # Get annotated frame from queue (with timeout to avoid hanging)
-            frame = annotated_frame_queue.get(timeout=1.0)
+            # Get annotated frame from queue (shorter timeout for responsiveness)
+            frame = annotated_frame_queue.get(timeout=0.5)
 
             # Store latest frame for API access
             with latest_frame_lock:
@@ -601,9 +601,14 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                     print(f"[WebServer] Error saving thumbnail: {e}")
                     thumbnail_filename = None
 
+            # Generate UUID for database
+            db_detection_id = str(uuid.uuid4())
+            timestamp_iso = datetime.now().isoformat()
+
             detection = {
                 "id": detection_id,
-                "timestamp": datetime.now().isoformat(),
+                "db_id": db_detection_id,  # Also store DB UUID
+                "timestamp": timestamp_iso,
                 "vehicle_type": vehicle_type,
                 "make_model": make_model,
                 "license_plate": license_plate,
@@ -626,6 +631,70 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                             old_thumb_path.unlink()
                     except Exception as e:
                         print(f"[WebServer] Error removing old thumbnail: {e}")
+
+            # Save to database with deduplication
+            try:
+                conn = sqlite3.connect(DB_PATH)
+                cursor = conn.cursor()
+
+                # Check for duplicates in last 5 minutes (only if license plate exists)
+                should_save = True
+                if license_plate and license_plate != "No plate":
+                    five_minutes_ago = (datetime.now() - timedelta(minutes=5)).isoformat()
+                    cursor.execute("""
+                        SELECT id FROM detections
+                        WHERE license_plate = ?
+                          AND timestamp >= ?
+                        ORDER BY timestamp DESC
+                        LIMIT 1
+                    """, (license_plate, five_minutes_ago))
+
+                    if cursor.fetchone():
+                        should_save = False
+                        print(f"[WebServer] Skipping duplicate detection for plate: {license_plate}")
+
+                if should_save:
+                    # Prepare thumbnail as base64 and copy file with database UUID
+                    image_base64 = None
+                    if thumbnail_filename:
+                        try:
+                            thumbnail_path = THUMBNAILS_DIR / thumbnail_filename
+                            if thumbnail_path.exists():
+                                # Read thumbnail for base64 encoding
+                                with open(thumbnail_path, 'rb') as f:
+                                    thumbnail_data = f.read()
+                                    image_base64 = base64.b64encode(thumbnail_data).decode('utf-8')
+
+                                # Also save thumbnail with database UUID for frontend access
+                                db_thumbnail_path = THUMBNAILS_DIR / f"{db_detection_id}.jpg"
+                                with open(db_thumbnail_path, 'wb') as f:
+                                    f.write(thumbnail_data)
+                        except Exception as e:
+                            print(f"[WebServer] Error encoding thumbnail: {e}")
+
+                    # Insert into database
+                    cursor.execute("""
+                        INSERT INTO detections (
+                            id, timestamp, vehicle_make_model, license_plate,
+                            scene_description, image_base64, bounding_box,
+                            approval_status, action_type
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'N/A', 'none')
+                    """, (
+                        db_detection_id,
+                        timestamp_iso,
+                        f"{vehicle_type} {make_model}".strip(),
+                        license_plate if license_plate else "No plate",
+                        f"{vehicle_type} detected at {location} - {status}",
+                        image_base64,
+                        json.dumps({"x1": bbox[0], "y1": bbox[1], "x2": bbox[2], "y2": bbox[3]}) if bbox else None
+                    ))
+
+                    conn.commit()
+                    print(f"[WebServer] Saved to database: {db_detection_id}")
+
+                conn.close()
+            except Exception as e:
+                print(f"[WebServer] Error saving to database: {e}")
 
             print(f"[WebServer] Detection added: {vehicle_type} {make_model} ({license_plate}) - {status}")
 
