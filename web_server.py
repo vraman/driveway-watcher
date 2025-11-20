@@ -371,6 +371,29 @@ settings_lock = threading.Lock()
 latest_frame: Optional[np.ndarray] = None
 latest_frame_lock = threading.Lock()
 
+# Background thread to consume frames from queue and update latest_frame
+def frame_consumer_worker():
+    """Consume frames from annotated_frame_queue and update latest_frame for broadcast."""
+    global latest_frame
+    while True:
+        try:
+            frame = annotated_frame_queue.get(timeout=0.5)
+            # IMPORTANT: Copy frame to avoid race conditions with producer
+            # The producer may reuse/modify the frame buffer on next iteration
+            with latest_frame_lock:
+                latest_frame = frame.copy()
+            with stats_lock:
+                stats["pipeline_running"] = True
+        except queue.Empty:
+            with stats_lock:
+                stats["pipeline_running"] = False
+        except Exception as e:
+            logger.error(f"Frame consumer error: {e}")
+
+# Start frame consumer thread
+frame_consumer_thread = threading.Thread(target=frame_consumer_worker, daemon=True)
+frame_consumer_thread.start()
+
 # ============================================
 # Video Streaming Function
 # ============================================
@@ -378,20 +401,32 @@ latest_frame_lock = threading.Lock()
 def generate_frames():
     """
     Generator function that yields MJPEG frames for streaming.
-    Reads from the global annotated_frame_queue.
+    Uses latest_frame instead of consuming from queue to support multiple clients.
     """
     global latest_frame
     frame_count = 0
     start_time = time.time()
+    last_frame_id = None
 
     while True:
         try:
-            # Get annotated frame from queue (shorter timeout for responsiveness)
-            frame = annotated_frame_queue.get(timeout=0.5)
-
-            # Store latest frame for API access
+            # Wait for first frame
             with latest_frame_lock:
-                latest_frame = frame.copy()
+                if latest_frame is None:
+                    time.sleep(0.05)
+                    continue
+                # Check frame ID BEFORE copying to detect changes
+                frame_id = id(latest_frame)
+
+            # Skip if same frame (avoid sending duplicates)
+            if frame_id == last_frame_id:
+                time.sleep(0.01)  # Short sleep to avoid busy loop
+                continue
+
+            # New frame - copy it for encoding
+            with latest_frame_lock:
+                frame = latest_frame.copy()
+            last_frame_id = frame_id
 
             # Encode frame as JPEG
             ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -417,13 +452,9 @@ def generate_frames():
                 frame_count = 0
                 start_time = time.time()
 
-        except queue.Empty:
-            # No frame available - yield a blank frame or continue
-            with stats_lock:
-                stats["pipeline_running"] = False
-            continue
         except Exception as e:
             print(f"[WebServer] Error generating frame: {e}")
+            time.sleep(0.1)
             continue
 
 # ============================================
