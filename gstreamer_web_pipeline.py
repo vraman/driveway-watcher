@@ -142,9 +142,6 @@ def on_new_sample(sink, data=None):
 # ---- YOLO worker thread ----
 def yolo_worker():
     """Process frames, run detection, and push annotated frames to web server."""
-    last_ts = 0.0
-    interval = 1.0 / TARGET_FPS if TARGET_FPS > 0 else 0.0
-
     obj_executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_OBJ_WORKERS)
 
     frame_count = 0
@@ -268,11 +265,6 @@ def yolo_worker():
             frame = frame_queue.get(timeout=0.5)
         except queue.Empty:
             continue
-
-        now = time.time()
-        if interval > 0 and (now - last_ts) < interval:
-            continue
-        last_ts = now
 
         # Run YOLO detection/tracking (all classes in one call to avoid tracker confusion)
         print(f"[YOLO Worker] Processing frame {frame.shape}")
@@ -587,10 +579,10 @@ def build_pipeline(rtsp_url: str) -> Gst.Pipeline:
     """Build GStreamer pipeline with hardware decode support."""
     hw_decode_elem = "vtdec_hw"
     pipeline_template = (
-        'rtspsrc location={url} latency=200 ! '
+        'rtspsrc location={url} latency=0 buffer-mode=0 ! '
         'rtph264depay ! h264parse ! {decoder} ! '
         'videoconvert ! video/x-raw,format=BGR ! '
-        'appsink name=appsink emit-signals=true max-buffers=1 drop=true'
+        'appsink name=appsink emit-signals=true max-buffers=1 drop=true sync=false'
     )
 
     pipeline_str = pipeline_template.format(url=rtsp_url, decoder=hw_decode_elem)
