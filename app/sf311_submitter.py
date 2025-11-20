@@ -351,7 +351,7 @@ class SF311Submitter:
 
                 print(f"[SF311] Opening form: {FORM_URL}")
                 page.goto(FORM_URL, timeout=30000, wait_until="networkidle")
-                page.wait_for_timeout(2000)  # Wait for page to fully render
+                page.wait_for_timeout(500)  # Wait for page to fully render
                 print("[SF311] Page loaded")
 
                 # Handle initial screens
@@ -363,19 +363,16 @@ class SF311Submitter:
                 self._fill_address_fields(page)
 
                 # Fill vehicle details page (Nature of Request, Make, Model, etc.)
-                self._fill_vehicle_details(page, make_model, license_plate, image_path)
-
-                # Fill description
                 description = self._build_description(
                     track_id, bbox, make_model, license_plate, scene_description
                 )
-                self._fill_description(page, description)
+                self._fill_vehicle_details(page, make_model, license_plate, image_path, description)
 
                 # Fill contact info
                 self._fill_contact_info(page)
 
-                # Navigate through form pages
-                self._navigate_to_submit(page)
+                # # Navigate through form pages
+                # self._navigate_to_submit(page)
 
                 # Final submit
                 submitted = self._submit_form(page)
@@ -416,7 +413,7 @@ class SF311Submitter:
                     if btn.is_visible(timeout=3000):
                         print(f"[SF311] Clicking {label} button (attempt {attempt + 1})")
                         btn.click()
-                        page.wait_for_timeout(2000)  # Wait longer for page to load
+                        page.wait_for_timeout(500)  # Wait for page to load
                         return
                 except Exception as e:
                     if attempt == 2:  # Log on last attempt
@@ -452,7 +449,7 @@ class SF311Submitter:
 
             print(f"[SF311] Typing address into map search: {self.address}")
             address_input.fill(self.address)
-            page.wait_for_timeout(2000)  # Wait for search results/autocomplete
+            page.wait_for_timeout(500)  # Wait for search results/autocomplete
 
             # Try pressing Enter to search
             try:
@@ -486,7 +483,7 @@ class SF311Submitter:
                     page.mouse.click(center_x, center_y)
                     print("[SF311] Clicked pin at map center")
                     pin_clicked = True
-                    page.wait_for_timeout(2000)  # Wait for Location box to populate
+                    page.wait_for_timeout(500)  # Wait for Location box to populate
                 else:
                     print("[SF311] Could not get map bounding box")
             except Exception as e:
@@ -503,7 +500,7 @@ class SF311Submitter:
                         svg_images.first.click(force=True)  # Force click even if not visible
                         print("[SF311] Clicked first SVG image with force=True")
                         pin_clicked = True
-                        page.wait_for_timeout(2000)
+                        page.wait_for_timeout(500)
                 except Exception as e:
                     print(f"[SF311] SVG image click failed: {e}")
 
@@ -516,7 +513,7 @@ class SF311Submitter:
                         pin.click(force=True)
                         print("[SF311] Clicked pin using XPath")
                         pin_clicked = True
-                        page.wait_for_timeout(2000)
+                        page.wait_for_timeout(500)
                 except Exception as e:
                     print(f"[SF311] XPath approach failed: {e}")
 
@@ -530,7 +527,7 @@ class SF311Submitter:
                 if next_btn.is_visible(timeout=3000):
                     next_btn.click()
                     print("[SF311] Clicked Next after location")
-                    page.wait_for_timeout(2000)
+                    page.wait_for_timeout(500)
             except Exception as e:
                 print(f"[SF311] Could not click Next button: {e}")
 
@@ -555,7 +552,7 @@ class SF311Submitter:
                 pass
 
     def _fill_vehicle_details(
-        self, page: Page, make_model: Optional[str], license_plate: Optional[str], image_path: Optional[str]
+        self, page: Page, make_model: Optional[str], license_plate: Optional[str], image_path: Optional[str], description: Optional[str]
     ) -> None:
         """Fill vehicle details page (Nature of Request, Make, Model, Type, Color, Plate, Photo)."""
 
@@ -563,15 +560,13 @@ class SF311Submitter:
         try:
             print("[SF311] Selecting 'Blocking My Driveway - Citation Only'...")
             page.select_option("select:has-text('Nature of Request'), [name*='nature'], [id*='nature']",
-                             label="Blocking My Driveway - Citation Only")
+                             label="Blocking My Driveway - Citation Only", timeout=1000)
             print("[SF311] Selected nature of request")
-            page.wait_for_timeout(1000)
         except Exception:
             try:
                 # Try by label
-                page.get_by_label("Nature of Request", exact=False).select_option(label="Blocking My Driveway - Citation Only")
+                page.get_by_label("Nature of Request", exact=False).select_option(label="Blocking My Driveway - Citation Only", timeout=1000)
                 print("[SF311] Selected nature of request via label")
-                page.wait_for_timeout(1000)
             except Exception as e:
                 print(f"[SF311] Could not select nature of request: {e}")
 
@@ -642,12 +637,14 @@ class SF311Submitter:
                     print(f"[SF311] Uploaded photo via file input")
             except Exception as e:
                 print(f"[SF311] Could not upload photo: {e}")
+        
+        self._fill_description(page, description)
 
         # Click Next
         try:
             page.get_by_role("button", name="Next", exact=False).click()
             print("[SF311] Clicked Next after vehicle details")
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(1000)
         except Exception as e:
             print(f"[SF311] Could not click Next: {e}")
 
@@ -726,7 +723,7 @@ class SF311Submitter:
         """Internal implementation of contact info filling."""
         # Wait for page to be ready
         print("[SF311] Waiting for contact info page to load...")
-        page.wait_for_timeout(2000)
+        page.wait_for_timeout(500)
 
         # Split full name into first and last name
         first_name = ""
@@ -820,27 +817,30 @@ class SF311Submitter:
         try:
             page.get_by_role("button", name="Next", exact=False).click()
             print("[SF311] Clicked Next after contact info")
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(1000)
         except Exception as e:
             print(f"[SF311] Could not click Next after contact info: {e}")
 
     def _navigate_to_submit(self, page: Page) -> None:
-        """Click through form pages to reach submit (best-effort)."""
-        for advance_name in ["Next", "Continue", "Review"]:
-            try:
-                btn = page.get_by_role("button", name=advance_name, exact=False)
-                if btn.is_visible(timeout=2000):
-                    print(f"[SF311] Clicking {advance_name}")
-                    btn.click()
-                    page.wait_for_timeout(2000)
-            except Exception:
-                continue
+        """Click final Next button after contact info to reach submit page."""
+        try:
+            btn = page.get_by_role("button", name="Next", exact=False)
+            if btn.is_visible(timeout=2000):
+                print(f"[SF311] Clicking final Next to reach Submit page")
+                btn.click()
+                page.wait_for_timeout(3000)  # Wait 3 seconds for submit page to load
+        except Exception as e:
+            print(f"[SF311] Could not click final Next: {e}")
 
     def _submit_form(self, page: Page) -> bool:
         """Attempt final form submission."""
         try:
+            print("[SF311] Waiting for Submit button to appear...")
             submit_btn = page.get_by_role("button", name="Submit", exact=False)
-            if submit_btn.is_visible(timeout=2000):
+
+            # Wait up to 30 seconds for the submit button to become visible
+            if submit_btn.is_visible(timeout=30000):
+                print("[SF311] Submit button found!")
                 print("\n" + "="*70)
                 print("[SF311] ⚠️  MANUAL REVIEW MODE")
                 print("[SF311] Form has been filled out and is ready to submit")
@@ -868,6 +868,9 @@ class SF311Submitter:
 
                 print("[SF311] Manual review period ended - closing browser")
                 return True
+            else:
+                print("[SF311] Submit button not visible after 30 seconds")
+                return False
         except Exception as e:
             print(f"[SF311] Submit button not found or error: {e}")
 

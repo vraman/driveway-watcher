@@ -63,34 +63,39 @@ class LiveViewClient {
         this.startStatusPolling();
     }
 
-    startStatusPolling() {
-        // Poll every 2 seconds
-        this.statusCheckInterval = setInterval(async () => {
-            try {
-                const response = await authenticatedFetch(`${CONFIG.API_URL}/stats`);
-                if (response.ok) {
-                    const data = await response.json();
+    async checkStatus() {
+        try {
+            const response = await authenticatedFetch(`${CONFIG.API_URL}/stats`);
+            if (response.ok) {
+                const data = await response.json();
 
-                    // Update FPS display
-                    const fps = data.fps ? data.fps.toFixed(1) : '0.0';
-                    this.fpsDisplay.textContent = `${fps} FPS`;
+                // Update FPS display
+                const fps = data.fps ? data.fps.toFixed(1) : '0.0';
+                this.fpsDisplay.textContent = `${fps} FPS`;
 
-                    // Consider connected if we're getting any stats response
-                    if (!this.isConnected) {
-                        this.isConnected = true;
-                        this.videoStatus.textContent = 'Live';
-                        updateConnectionStatus(true, 'Connected');
-                        console.log('[LiveView] Status check successful - connected');
-                    }
+                // Consider connected if we're getting any stats response
+                if (!this.isConnected) {
+                    this.isConnected = true;
+                    this.videoStatus.textContent = 'Live';
+                    updateConnectionStatus(true, 'Connected');
+                    console.log('[LiveView] Status check successful - connected');
                 }
-            } catch (error) {
-                console.error('[LiveView] Status check failed:', error);
-                // Don't change global connection status - video might still work
-                // Only update local video status
-                this.videoStatus.textContent = 'No Stats';
-                this.fpsDisplay.textContent = '-- FPS';
             }
-        }, 2000);
+        } catch (error) {
+            console.error('[LiveView] Status check failed:', error);
+            // Don't change global connection status - video might still work
+            // Only update local video status
+            this.videoStatus.textContent = 'No Stats';
+            this.fpsDisplay.textContent = '-- FPS';
+        }
+    }
+
+    startStatusPolling() {
+        // Do immediate status check for faster initial feedback
+        this.checkStatus();
+
+        // Poll every 2 seconds
+        this.statusCheckInterval = setInterval(() => this.checkStatus(), 2000);
     }
 
     disconnect() {
@@ -110,10 +115,9 @@ liveView.isInitialized = false;
 
 // Add init method for auth.js to call
 liveView.init = function() {
-    setTimeout(() => {
-        this.connect();
-        this.isInitialized = true;
-    }, 1000);
+    // Connect immediately - no artificial delay
+    this.connect();
+    this.isInitialized = true;
 };
 
 // Don't auto-initialize - wait for authentication

@@ -29,6 +29,7 @@ from app.scene import describe_scene_gemma
 from app.frame_annotator import FrameAnnotator
 from app.parking_detector import ParkingDetector
 from app.dog_detector import DogDetector
+from app.person_detector import PersonDetector
 from app.email_notifier import EmailNotifier
 from app.sf311_submitter import SF311Submitter
 from app.cv_client import APIClient
@@ -43,7 +44,7 @@ Gst.init(None)
 # ------------- CONFIG -------------
 RTSP_URL = "rtsp://REDACTED:REDACTED@your-camera-ip:554/stream1"
 QUEUE_MAX = 2                 # tiny queue
-TARGET_FPS = 5.0              # throttle to ~5 FPS
+TARGET_FPS = 15.0             # throttle to ~15 FPS for lower latency
 DEVICE = "mps" if (hasattr(__import__("torch"), "backends") and __import__("torch").backends.mps.is_available()) else "cpu"
 YOLO_WORKER_COUNT = 1         # YOLO inference threads (typically 1)
 MAX_OBJ_WORKERS = 4           # parallel workers for per-object tasks (LPR + make/model)
@@ -256,6 +257,12 @@ def yolo_worker():
         detection_callback=add_detection  # Track detections for web UI history
     )
 
+    # Initialize person detector
+    person_detector = PersonDetector(
+        detection_callback=add_detection,  # Track detections for web UI history
+        email_notifier=email_notifier  # Pass email notifier for alerts
+    )
+
     while not terminate.is_set():
         try:
             frame = frame_queue.get(timeout=0.5)
@@ -267,29 +274,34 @@ def yolo_worker():
             continue
         last_ts = now
 
-        # Run YOLO detection/tracking (only vehicles)
+        # Run YOLO detection/tracking (all classes in one call to avoid tracker confusion)
         print(f"[YOLO Worker] Processing frame {frame.shape}")
         if ENABLE_TRACKING:
-            # Track only vehicles: car=2, motorcycle=3, bus=5, truck=7
-            detections = track_objects(frame, persist=True, classes=[2, 3, 5, 7])
-            print(f"[YOLO Worker] Found {len(detections)} vehicle tracks")
+            # Track all classes in one call: person=0, car=2, motorcycle=3, bus=5, truck=7, dog=16
+            all_detections = track_objects(frame, persist=True, classes=[0, 2, 3, 5, 7, 16])
+
+            # Split detections by class
+            vehicle_detections = [d for d in all_detections if d.get('cls_id') in [2, 3, 5, 7]]
+            dog_detections = [d for d in all_detections if d.get('cls_id') == 16]
+            person_detections = [d for d in all_detections if d.get('cls_id') == 0]
+
+            print(f"[YOLO Worker] Found {len(vehicle_detections)} vehicle tracks, {len(dog_detections)} dog tracks, {len(person_detections)} person tracks")
         else:
-            detections = detect_objects(frame)
-            vehicle_detections = [d for d in detections if d.get("cls_name") in ("car","truck","bus","motorbike")]
-            detections = vehicle_detections
-            print(f"[YOLO Worker] Found {len(detections)} vehicles")
+            all_detections = detect_objects(frame)
+            vehicle_detections = [d for d in all_detections if d.get("cls_name") in ("car","truck","bus","motorbike")]
+            dog_detections = [d for d in all_detections if d.get("cls_name") == "dog"]
+            person_detections = [d for d in all_detections if d.get("cls_name") == "person"]
+            print(f"[YOLO Worker] Found {len(vehicle_detections)} vehicles, {len(dog_detections)} dogs, {len(person_detections)} people")
 
-        vehicle_detections = detections  # All detections are vehicles when tracking
+        detections = vehicle_detections  # For backward compatibility with existing code
 
-        # Track dogs (class 16 in COCO)
-        dog_detections = []
-        if ENABLE_TRACKING:
-            dog_detections = track_objects(frame, persist=True, classes=[16])
-            print(f"[YOLO Worker] Found {len(dog_detections)} dog tracks")
+        # Process dog detections
+        if dog_detector and dog_detections:
+            dog_detector.update(dog_detections, frame=frame)
 
-            # Process dog detections
-            if dog_detector and dog_detections:
-                dog_detector.update(dog_detections, frame=frame)
+        # Process person detections
+        if person_detector and person_detections:
+            person_detector.update(person_detections, frame=frame)
 
         # Scene description with parking classification (optional)
         scene_future = None
@@ -431,8 +443,8 @@ def yolo_worker():
             parking_status = parking_detector.update(detections, scene_description, frame, vehicle_results)
 
         # Annotate frame with all detection results (BEFORE submission)
-        # Combine vehicle and dog detections for annotation
-        all_detections = detections + dog_detections
+        # Combine vehicle, dog, and person detections for annotation
+        all_detections = detections + dog_detections + person_detections
         annotated_frame = annotator.annotate_frame(
             frame=frame,
             detections=all_detections,

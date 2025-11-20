@@ -103,7 +103,7 @@ function createHistoryCard(detection) {
     card.innerHTML = `
         ${thumbnailSrc ? `
         <div class="history-card-thumbnail">
-            <img src="${thumbnailSrc}" alt="Detection" loading="lazy" />
+            <img src="${thumbnailSrc}" alt="Detection" loading="lazy" onerror="this.parentElement.innerHTML='<div class=\\'history-card-no-image\\'>📸</div>'" />
         </div>
         ` : '<div class="history-card-thumbnail history-card-no-image">📸</div>'}
 
