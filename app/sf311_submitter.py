@@ -35,7 +35,7 @@ class SF311Submitter:
         contact_phone: Optional[str] = None,
         cooldown_seconds: float = 300.0,  # 5 minutes
         headless: bool = True,
-        session_password: str = "driveway-watcher",
+        session_password: str = "driveway-watcher",  # arbitrary string for Verint form draft saving
     ):
         """
         Initialize SF311 submitter.

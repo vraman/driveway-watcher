@@ -1,6 +1,6 @@
 {
-  "name": "Driveway Vision",
-  "short_name": "DrivewayVision",
+  "name": "Driveway Watcher",
+  "short_name": "DrivewayWatcher",
   "description": "Real-time vehicle detection and driveway monitoring with AI-powered scene analysis",
   "start_url": "/",
   "display": "standalone",

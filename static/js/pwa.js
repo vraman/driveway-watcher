@@ -1,5 +1,5 @@
 /**
- * Driveway Vision - PWA Registration and Features
+ * Driveway Watcher - PWA Registration and Features
  *
  * Handles service worker registration, install prompts, and PWA features
  */
@@ -104,7 +104,7 @@ function showIOSInstallInstructions() {
 
     if (isIOS && !isStandalone) {
         alert(
-            'To install Driveway Vision on your iPhone:\n\n' +
+            'To install Driveway Watcher on your iPhone:\n\n' +
             '1. Tap the Share button (⎋) at the bottom of Safari\n' +
             '2. Scroll down and tap "Add to Home Screen"\n' +
             '3. Tap "Add" in the top right corner\n\n' +
@@ -279,7 +279,7 @@ if ('serviceWorker' in navigator) {
                     console.log('[PWA] New version available!');
 
                     // Show update notification
-                    if (confirm('A new version of Driveway Vision is available. Update now?')) {
+                    if (confirm('A new version of Driveway Watcher is available. Update now?')) {
                         newWorker.postMessage({ type: 'SKIP_WAITING' });
                     }
                 }

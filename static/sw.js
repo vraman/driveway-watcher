@@ -1,11 +1,11 @@
 /**
- * Driveway Vision - Service Worker
+ * Driveway Watcher - Service Worker
  *
  * Provides offline capability, asset caching, and push notification support
- * for the Driveway Vision Progressive Web App.
+ * for the Driveway Watcher Progressive Web App.
  */
 
-const CACHE_VERSION = 'driveway-vision-v1';
+const CACHE_VERSION = 'driveway-watcher-v1';
 const CACHE_NAME = `${CACHE_VERSION}-static`;
 const DATA_CACHE_NAME = `${CACHE_VERSION}-data`;
 
@@ -181,7 +181,7 @@ self.addEventListener('push', (event) => {
     try {
       data = event.data.json();
     } catch (e) {
-      data = { title: 'Driveway Vision', body: event.data.text() };
+      data = { title: 'Driveway Watcher', body: event.data.text() };
     }
   }
 

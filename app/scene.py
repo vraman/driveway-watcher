@@ -1,23 +1,34 @@
 from PIL import Image
 import torch
-from transformers import AutoTokenizer, AutoModelForCausalLM, AutoProcessor, BlipProcessor, BlipForConditionalGeneration
+from transformers import AutoModelForCausalLM, AutoProcessor, BlipProcessor, BlipForConditionalGeneration
 import cv2
 import numpy as np
-import io
 
-# Load model once
-processor = BlipProcessor.from_pretrained("Salesforce/blip-image-captioning-base", use_fast=True)
-model = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captioning-base")
+# Cache BLIP model and processor at module level (lazy-loaded)
+_cached_blip_processor = None
+_cached_blip_model = None
+_cached_blip_device = None
 
-device = "mps" if torch.backends.mps.is_available() else "cpu"
-model.to(device)
+def _get_blip_model():
+    """Get or create cached BLIP model and processor (loaded on first use)."""
+    global _cached_blip_processor, _cached_blip_model, _cached_blip_device
+
+    if _cached_blip_model is None:
+        print("Initializing BLIP model (one-time setup)...")
+        _cached_blip_device = "mps" if torch.backends.mps.is_available() else "cpu"
+        _cached_blip_processor = BlipProcessor.from_pretrained("Salesforce/blip-image-captioning-base", use_fast=True)
+        _cached_blip_model = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captioning-base")
+        _cached_blip_model.to(_cached_blip_device)
+        print("BLIP model loaded.")
+
+    return _cached_blip_processor, _cached_blip_model, _cached_blip_device
 
 def describe_scene_blip(frame: np.ndarray) -> str:
     """
     Returns a text description of the scene in the image.
     Accepts a NumPy array (OpenCV frame).
     """
-    # Convert OpenCV BGR -> PIL RGB
+    processor, model, device = _get_blip_model()
     image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
 
     inputs = processor(images=image, return_tensors="pt").to(device)

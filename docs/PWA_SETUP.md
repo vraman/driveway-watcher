@@ -1,6 +1,6 @@
-# Driveway Vision PWA Setup Guide
+# Driveway Watcher PWA Setup Guide
 
-This guide covers installing and using Driveway Vision as a Progressive Web App (PWA) on your iPhone or other devices.
+This guide covers installing and using Driveway Watcher as a Progressive Web App (PWA) on your iPhone or other devices.
 
 ## Table of Contents
 
@@ -36,7 +36,7 @@ A Progressive Web App combines the best of web and native apps:
 ### Installation Steps
 
 1. **Open in Safari**
-   - Navigate to your Driveway Vision server (e.g., `https://your-server:5000`)
+   - Navigate to your Driveway Watcher server (e.g., `https://your-server:5000`)
    - **Important**: Must use Safari, not Chrome or other browsers
 
 2. **Tap the Share Button**
@@ -48,11 +48,11 @@ A Progressive Web App combines the best of web and native apps:
    - Tap "Add to Home Screen"
 
 4. **Customize and Add**
-   - You can edit the name (default: "Driveway Vision")
+   - You can edit the name (default: "Driveway Watcher")
    - Tap "Add" in the top right corner
 
 5. **Launch the App**
-   - Find the Driveway Vision icon on your home screen
+   - Find the Driveway Watcher icon on your home screen
    - Tap to launch in standalone mode (no Safari UI)
 
 ### What You Get on iPhone
@@ -68,7 +68,7 @@ A Progressive Web App combines the best of web and native apps:
 ## Installing on Android
 
 1. Open Chrome browser
-2. Navigate to your Driveway Vision server
+2. Navigate to your Driveway Watcher server
 3. Tap the menu (three dots) in the top right
 4. Select "Add to Home screen" or "Install app"
 5. Confirm the installation
@@ -77,7 +77,7 @@ A Progressive Web App combines the best of web and native apps:
 
 ### Chrome, Edge, or Brave
 
-1. Visit your Driveway Vision server
+1. Visit your Driveway Watcher server
 2. Look for the install icon in the address bar (⊕ or computer icon)
 3. Click "Install" when prompted
 4. App will open in its own window
@@ -553,4 +553,4 @@ After installing the PWA:
    - Review detection history
    - Watch for any errors
 
-Enjoy your Driveway Vision PWA!
+Enjoy your Driveway Watcher PWA!

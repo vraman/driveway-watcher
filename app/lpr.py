@@ -1,6 +1,7 @@
 import os
-import sys
-import json
+import tempfile
+from typing import List, Dict, Any
+from PIL import Image
 from fast_alpr import ALPR
 
 # Cache ALPR instance - initialization is expensive
@@ -19,7 +20,30 @@ def _get_alpr():
     return _cached_alpr
 
 def read_plate(cropped_image_path):
+    """Run ALPR on an image file path and return raw results."""
     alpr = _get_alpr()
-    # The "assets/test_image.png" can be found in repo root dir
     alpr_results = alpr.predict(cropped_image_path)
     return alpr_results
+
+def read_plate_from_image(pil_image: Image.Image, tmp_dir: str = "tmp_crops") -> List[Dict[str, Any]]:
+    """Run LPR on a PIL image crop and return list of plate result dicts."""
+    os.makedirs(tmp_dir, exist_ok=True)
+
+    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False, dir=tmp_dir) as tmp_file:
+        tmp_path = tmp_file.name
+        pil_image.save(tmp_path, 'JPEG')
+
+    try:
+        alpr_results = read_plate(tmp_path)
+        results = []
+        for result in alpr_results:
+            lpbbox = result.detection.bounding_box
+            results.append({
+                'text': result.ocr.text,
+                'confidence': result.ocr.confidence,
+                'bbox': (int(lpbbox.x1), int(lpbbox.y1), int(lpbbox.x2), int(lpbbox.y2))
+            })
+        return results
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)

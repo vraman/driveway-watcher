@@ -1,5 +1,5 @@
 /**
- * Driveway Vision - Authentication Module
+ * Driveway Watcher - Authentication Module
  * Handles login, token storage, and authenticated requests
  */
 
