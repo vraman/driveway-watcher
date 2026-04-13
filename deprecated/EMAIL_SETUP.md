@@ -99,7 +99,7 @@ appears to be stationary and positioned in the center of the
 driveway.
 
 ---
-Driveway Vision Alert System
+Driveway Watcher Alert System
 ```
 
 ## Cooldown Behavior

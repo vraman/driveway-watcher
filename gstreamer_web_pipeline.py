@@ -19,11 +19,9 @@ import concurrent.futures
 import os
 import sys
 
-from app.camera import get_camera_stream
-from app.yolo import detect_objects
 from app.tracker import track_objects, VehicleResultCache
 from app.polygon import is_over_driveway, driveway_poly
-from app.lpr import read_plate
+from app.lpr import read_plate_from_image
 from app.make_model import classify_vehicle
 from app.scene import describe_scene_gemma
 from app.frame_annotator import FrameAnnotator
@@ -42,7 +40,7 @@ from web_server import add_detection
 Gst.init(None)
 
 # ------------- CONFIG -------------
-RTSP_URL = "rtsp://REDACTED:REDACTED@your-camera-ip:554/stream1"
+RTSP_URL = os.getenv("RTSP_URL", "rtsp://your-camera-ip:554/stream1")
 QUEUE_MAX = 2                 # tiny queue
 TARGET_FPS = 15.0             # throttle to ~15 FPS for lower latency
 DEVICE = "mps" if (hasattr(__import__("torch"), "backends") and __import__("torch").backends.mps.is_available()) else "cpu"
@@ -52,7 +50,6 @@ ENABLE_SCENE_DESCRIPTION = True   # Gemma classifies parking status
 SCENE_DESCRIPTION_INTERVAL = 5    # Run scene description every N frames
 ENABLE_PARKING_DETECTION = True   # Enable parking detection with Gemma classification
 DUMP_CROPS_DIR = "tmp_crops"
-os.makedirs(DUMP_CROPS_DIR, exist_ok=True)
 
 # Timeout configuration
 FIRST_RUN_TIMEOUT = 180.0
@@ -64,7 +61,6 @@ WEB_SERVER_PORT = 8000
 WEB_SERVER_HOST = "0.0.0.0"
 
 # Tracking configuration
-ENABLE_TRACKING = True            # Use object tracking for persistent IDs
 CACHE_EXPIRY_SECONDS = 30.0       # How long to keep cached vehicle results
 # ----------------------------------
 
@@ -74,31 +70,6 @@ terminate = threading.Event()
 
 # Initialize frame annotator
 annotator = FrameAnnotator()
-
-# ---- LPR wrapper function ----
-def read_plate_crop(pil_image: Image.Image) -> List[Dict[str, Any]]:
-    """Run LPR on PIL image crop and return list of plate results (dicts)."""
-    import tempfile
-
-    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False, dir=DUMP_CROPS_DIR) as tmp_file:
-        tmp_path = tmp_file.name
-        pil_image.save(tmp_path, 'JPEG')
-
-    try:
-        alpr_results = read_plate(tmp_path)
-        results = []
-        for result in alpr_results:
-            lpbbox = result.detection.bounding_box
-            results.append({
-                'text': result.ocr.text,
-                'confidence': result.ocr.confidence,
-                'bbox': (int(lpbbox.x1), int(lpbbox.y1), int(lpbbox.x2), int(lpbbox.y2))
-            })
-        return results
-    finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-
 
 # ---- GStreamer appsink callback ----
 def on_new_sample(sink, data=None):
@@ -268,22 +239,15 @@ def yolo_worker():
 
         # Run YOLO detection/tracking (all classes in one call to avoid tracker confusion)
         print(f"[YOLO Worker] Processing frame {frame.shape}")
-        if ENABLE_TRACKING:
-            # Track all classes in one call: person=0, car=2, motorcycle=3, bus=5, truck=7, dog=16
-            all_detections = track_objects(frame, persist=True, classes=[0, 2, 3, 5, 7, 16])
+        # Track all classes in one call: person=0, car=2, motorcycle=3, bus=5, truck=7, dog=16
+        all_detections = track_objects(frame, persist=True, classes=[0, 2, 3, 5, 7, 16])
 
-            # Split detections by class
-            vehicle_detections = [d for d in all_detections if d.get('cls_id') in [2, 3, 5, 7]]
-            dog_detections = [d for d in all_detections if d.get('cls_id') == 16]
-            person_detections = [d for d in all_detections if d.get('cls_id') == 0]
+        # Split detections by class
+        vehicle_detections = [d for d in all_detections if d.get('cls_id') in [2, 3, 5, 7]]
+        dog_detections = [d for d in all_detections if d.get('cls_id') == 16]
+        person_detections = [d for d in all_detections if d.get('cls_id') == 0]
 
-            print(f"[YOLO Worker] Found {len(vehicle_detections)} vehicle tracks, {len(dog_detections)} dog tracks, {len(person_detections)} person tracks")
-        else:
-            all_detections = detect_objects(frame)
-            vehicle_detections = [d for d in all_detections if d.get("cls_name") in ("car","truck","bus","motorbike")]
-            dog_detections = [d for d in all_detections if d.get("cls_name") == "dog"]
-            person_detections = [d for d in all_detections if d.get("cls_name") == "person"]
-            print(f"[YOLO Worker] Found {len(vehicle_detections)} vehicles, {len(dog_detections)} dogs, {len(person_detections)} people")
+        print(f"[YOLO Worker] Found {len(vehicle_detections)} vehicle tracks, {len(dog_detections)} dog tracks, {len(person_detections)} person tracks")
 
         detections = vehicle_detections  # For backward compatibility with existing code
 
@@ -351,7 +315,7 @@ def yolo_worker():
             track_id = det.get("track_id")
 
             # Check if we have cached results for this track ID
-            if ENABLE_TRACKING and track_id is not None:
+            if track_id is not None:
                 cached_result = vehicle_cache.get(track_id)
                 if cached_result is not None:
                     # Use cached results
@@ -388,15 +352,14 @@ def yolo_worker():
                     vehicle_results.append(res)
 
                     # Cache results for tracked vehicles
-                    if ENABLE_TRACKING:
-                        det = res.get("detection", {})
-                        track_id = det.get("track_id")
-                        if track_id is not None:
-                            vehicle_cache.set(track_id, {
-                                "make_model": res.get("make_model", "unknown"),
-                                "lpr": res.get("lpr", [])
-                            })
-                            print(f"[Cache] Stored results for track_id={track_id}")
+                    det = res.get("detection", {})
+                    track_id = det.get("track_id")
+                    if track_id is not None:
+                        vehicle_cache.set(track_id, {
+                            "make_model": res.get("make_model", "unknown"),
+                            "lpr": res.get("lpr", [])
+                        })
+                        print(f"[Cache] Stored results for track_id={track_id}")
 
                 except concurrent.futures.TimeoutError:
                     gather_time = time.time() - gather_start
@@ -524,7 +487,7 @@ def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, 
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         lpr_start = time.time()
-        f_lpr = ex.submit(read_plate_crop, pil_crop)
+        f_lpr = ex.submit(read_plate_from_image, pil_crop)
         print(f"[Object {idx}] LPR task submitted")
         mm_start = time.time()
         f_mm  = ex.submit(classify_vehicle, pil_crop)

@@ -1,5 +1,5 @@
 /**
- * Driveway Vision - Approvals WebSocket Client
+ * Driveway Watcher - Approvals WebSocket Client
  * Handles real-time detection approvals and status updates
  */
 

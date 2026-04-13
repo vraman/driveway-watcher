@@ -1,4 +1,4 @@
-# Driveway Vision REST API Documentation
+# Driveway Watcher REST API Documentation
 
 Clean REST API for PWA and future native iOS app integration.
 

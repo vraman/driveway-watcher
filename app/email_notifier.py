@@ -175,7 +175,7 @@ class EmailNotifier:
                 {img_html}
 
                 <hr style="margin-top: 30px; border: none; border-top: 1px solid #ddd;">
-                <p style="color: #666; font-size: 12px;">Driveway Vision Alert System</p>
+                <p style="color: #666; font-size: 12px;">Driveway Watcher Alert System</p>
               </body>
             </html>
             """

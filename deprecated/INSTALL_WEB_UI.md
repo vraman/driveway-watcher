@@ -56,7 +56,7 @@ python gstreamer_web_pipeline.py
 ### New Files Created
 
 ```
-driveway-vision/
+driveway-watcher/
 ├── app/
 │   └── frame_annotator.py        # Draws bounding boxes & overlays
 ├── templates/

@@ -1,4 +1,4 @@
-# Driveway Vision - Web UI Guide
+# Driveway Watcher - Web UI Guide
 
 Real-time vehicle detection and scene analysis with a beautiful web interface.
 

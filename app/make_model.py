@@ -1,7 +1,7 @@
 import os
+import csv
 from PIL import Image
 import json
-import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -36,19 +36,6 @@ class BaseModel(nn.Module):
         x = self.head(x)
         return x
 
-def build_model(model_path, num_classes, device):
-    model = BaseModel(num_classes=num_classes)
-    checkpoint = torch.load(model_path, map_location=device)
-
-    if 'model_state_dict' in checkpoint:
-        model.load_state_dict(checkpoint['model_state_dict'], assign=True)
-    else:
-        model.load_state_dict(checkpoint, assign=True)
-
-    model.to(device)
-    model.eval()
-    return model
-
 def setup_environment():
     # Check for CUDA, then MPS (Apple Silicon), then fall back to CPU
     if torch.cuda.is_available():
@@ -61,8 +48,8 @@ def setup_environment():
         device = torch.device('cpu')
         print("Using CPU for vehicle classification (this may be slow)")
 
-    submission_df = pd.read_csv("class_list.csv")
-    class_names = submission_df.columns.tolist()
+    with open("class_list.csv") as f:
+        class_names = next(csv.reader(f))
     return device, class_names
 
 

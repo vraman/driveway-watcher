@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FastAPI Unified Backend for Driveway Vision
+FastAPI Unified Backend for Driveway Watcher
 
 Combines real-time video streaming and approval workflow management.
 Serves annotated video frames via MJPEG stream and manages detection approvals.
@@ -102,20 +102,29 @@ def init_db():
 # Authentication System
 # ============================================
 
-APP_PASSWORD = os.getenv("APP_PASSWORD", "driveway2024")
-VALID_TOKENS: Set[str] = set()  # Active session tokens
+APP_PASSWORD = os.getenv("APP_PASSWORD", "changeme")
+TOKEN_EXPIRY_HOURS = 24
+VALID_TOKENS: Dict[str, float] = {}  # token -> creation timestamp
 
 def generate_token() -> str:
-    """Generate a secure random token."""
-    return secrets.token_urlsafe(32)
+    """Generate a secure random token and record its creation time."""
+    token = secrets.token_urlsafe(32)
+    VALID_TOKENS[token] = time.time()
+    return token
 
 def verify_password(password: str) -> bool:
     """Verify password against configured password."""
     return password == APP_PASSWORD
 
 def is_valid_token(token: Optional[str]) -> bool:
-    """Check if token is valid."""
-    return token is not None and token in VALID_TOKENS
+    """Check if token is valid and not expired."""
+    if token is None or token not in VALID_TOKENS:
+        return False
+    age_hours = (time.time() - VALID_TOKENS[token]) / 3600
+    if age_hours > TOKEN_EXPIRY_HOURS:
+        del VALID_TOKENS[token]
+        return False
+    return True
 
 # ============================================
 # WebSocket Connection Manager
@@ -234,7 +243,7 @@ async def lifespan(app: FastAPI):
     init_db()
     yield
 
-app = FastAPI(title="Driveway Vision - Unified Backend", lifespan=lifespan)
+app = FastAPI(title="Driveway Watcher - Unified Backend", lifespan=lifespan)
 
 # ============================================
 # Static File Mounts
@@ -250,18 +259,12 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 # CORS Middleware
 # ============================================
 
-# Enable CORS for specific origins only (security)
-# Allows PWA to access backend from localhost, local network, and Cloudflare tunnels
+# Enable CORS (origins configurable via CORS_ORIGINS env var, comma-separated)
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:8000").split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5000",
-        "http://localhost:5000",  # Your laptop IP
-        "https://informational-varied-coat-flowers.trycloudflare.com",  # Old Cloudflare tunnel
-        "https://universal-prozac-uniprotkb-passing.trycloudflare.com",  # Old API tunnel
-        "https://distant-define-trains-arrivals.trycloudflare.com",  # Old API tunnel
-        "https://sequences-plastic-food-best.trycloudflare.com",  # Current API tunnel
-    ],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
@@ -398,6 +401,16 @@ frame_consumer_thread.start()
 # Video Streaming Function
 # ============================================
 
+def _make_loading_frame():
+    """Generate a placeholder frame while the pipeline loads."""
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    cv2.putText(frame, "Loading models...", (120, 240),
+                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)
+    ret, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return buf.tobytes() if ret else None
+
+_loading_frame = _make_loading_frame()
+
 def generate_frames():
     """
     Generator function that yields MJPEG frames for streaming.
@@ -407,12 +420,18 @@ def generate_frames():
     frame_count = 0
     start_time = time.time()
     last_frame_id = None
+    sent_loading = False
 
     while True:
         try:
-            # Wait for first frame
+            # Wait for first frame, show loading placeholder
             with latest_frame_lock:
                 if latest_frame is None:
+                    if not sent_loading and _loading_frame:
+                        sent_loading = True
+                        yield (b'--frame\r\n'
+                               b'Content-Type: image/jpeg\r\n'
+                               b'Content-Length: ' + str(len(_loading_frame)).encode() + b'\r\n\r\n' + _loading_frame + b'\r\n')
                     time.sleep(0.05)
                     continue
                 # Check frame ID BEFORE copying to detect changes
@@ -437,7 +456,8 @@ def generate_frames():
 
             # Yield frame in MJPEG format
             yield (b'--frame\r\n'
-                   b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                   b'Content-Type: image/jpeg\r\n'
+                   b'Content-Length: ' + str(len(frame_bytes)).encode() + b'\r\n\r\n' + frame_bytes + b'\r\n')
 
             # Update stats
             frame_count += 1
@@ -764,6 +784,14 @@ async def index():
     """Serve the main web interface."""
     return FileResponse('static/index.html')
 
+@app.get('/manifest.json')
+async def manifest():
+    return FileResponse('static/manifest.json', media_type='application/manifest+json')
+
+@app.get('/sw.js')
+async def service_worker():
+    return FileResponse('static/sw.js', media_type='application/javascript')
+
 # ============================================
 # Video Streaming Endpoints
 # ============================================
@@ -809,9 +837,8 @@ async def api_login(request: LoginRequest):
         logger.warning(f"Failed login attempt")
         raise HTTPException(status_code=401, detail="Invalid password")
 
-    # Generate and store token
+    # Generate token (stored automatically with timestamp)
     token = generate_token()
-    VALID_TOKENS.add(token)
     logger.info(f"Successful login - token generated: {token[:20]}... | Total tokens: {len(VALID_TOKENS)}")
 
     return {

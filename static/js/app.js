@@ -1,5 +1,5 @@
 /**
- * Driveway Vision - Main App Logic
+ * Driveway Watcher - Main App Logic
  * Handles tab switching, toast notifications, and app initialization
  */
 
@@ -258,7 +258,7 @@ async function requestNotificationPermission() {
 
             // Show test notification
             try {
-                new Notification('Driveway Vision', {
+                new Notification('Driveway Watcher', {
                     body: 'Notifications are now enabled',
                     icon: '/icons/icon-192.png',
                     badge: '/icons/icon-192.png',
@@ -295,7 +295,7 @@ async function requestNotificationPermission() {
 
             // Show test notification
             setTimeout(() => {
-                new Notification('Driveway Vision - Enabled', {
+                new Notification('Driveway Watcher - Enabled', {
                     body: 'You will now receive alerts when vehicles park in your driveway',
                     icon: '/icons/icon-192.png',
                     badge: '/icons/icon-192.png',
@@ -360,7 +360,7 @@ function showIOSInstallPrompt() {
         banner.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: flex-start;">
                 <div style="flex: 1;">
-                    <div style="font-weight: bold; margin-bottom: 5px;">📱 Install Driveway Vision</div>
+                    <div style="font-weight: bold; margin-bottom: 5px;">📱 Install Driveway Watcher</div>
                     <div style="font-size: 13px; opacity: 0.95;">
                         Tap <strong>Share</strong> <svg style="width: 14px; height: 14px; display: inline; vertical-align: middle;" viewBox="0 0 24 24" fill="white"><path d="M18 16v2H6v-2H4v2c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-2h-2zM7 9l1.4 1.4L11 7.8V16h2V7.8l2.6 2.6L17 9l-5-5-5 5z"/></svg> then <strong>Add to Home Screen</strong> for notifications
                     </div>

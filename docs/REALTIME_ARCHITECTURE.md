@@ -1,4 +1,4 @@
-# Driveway Vision - Real-time Approval Workflow Architecture
+# Driveway Watcher - Real-time Approval Workflow Architecture
 
 This document describes the real-time, human-in-the-loop approval workflow using WebSocket communication.
 

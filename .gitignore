@@ -24,8 +24,6 @@ model/*.pth
 yolov8n.pt
 
 # Test outputs
-2.3
-0.7
 app/models/*.pth
 
 # Runtime files
@@ -35,6 +33,16 @@ nohup.out
 
 # Database files
 detections.db
+
+# Notes and logs
+*.txt
+
+# Screenshots for README are tracked (override general image ignores)
+!screenshots/
+
+# Editor swap files
+*.swp
+*.swo
 
 # Environment variables (contains sensitive credentials)
 .env

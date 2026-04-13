@@ -1,5 +1,5 @@
 /**
- * Driveway Vision - Live View MJPEG Client
+ * Driveway Watcher - Live View MJPEG Client
  * Connects to CV backend for real-time annotated video stream via MJPEG
  */
 
