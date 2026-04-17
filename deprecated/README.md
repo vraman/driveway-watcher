@@ -15,6 +15,7 @@ These files are superseded by the active codebase but preserved for reference.
 | `download_weights.py` | Manual HuggingFace model weight download | Explicit model download (now auto-downloads in make_model.py) |
 | `test_driveway_alert.py` | Manual test for detection API submission | Specific API payload and endpoint testing |
 | `legacy_index.html` | Original web UI template | Old layout before the PWA rewrite |
+| `WEB_UI_flask.md` | Flask-era install and usage guide | Superseded by FastAPI setup in README |
 
 ## Manual SF311 CLI usage (submit_311.py + form_fill.py)
 

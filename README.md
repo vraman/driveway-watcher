@@ -158,4 +158,27 @@ The system can automatically file blocked-driveway reports with San Francisco's 
 3. On approval, Playwright opens the SF311 form and fills in the details
 4. Confirmation is sent back through the WebSocket
 
-See [docs/SF311_SETUP.md](docs/SF311_SETUP.md) for detailed configuration, troubleshooting, and testing.
+### SF311 Configuration
+
+Add to your `.env`:
+
+```bash
+SF311_ENABLED=true
+SF311_ADDRESS="123 Your St"        # required
+SF311_CROSS_STREET="2nd St"        # optional
+SF311_NEIGHBORHOOD="South Beach"   # optional
+SF311_CONTACT_NAME="Your Name"     # optional
+SF311_CONTACT_EMAIL="you@example.com"  # optional
+SF311_HEADLESS=true                # false to watch the browser
+```
+
+### Testing
+
+Set `SF311_HEADLESS=false` so you can watch Playwright fill the form. The browser will open visibly and you can verify each field before it submits. To do a dry run, comment out the submit click in `app/sf311_submitter.py` → `_submit_form()`.
+
+### Troubleshooting
+
+- **No reports submitted**: Check `SF311_ENABLED=true` and that vehicles are in PARKED state over the driveway polygon
+- **Form selectors broken**: SF311 occasionally changes their form UI. Set `SF311_HEADLESS=false`, watch which field fails in the logs, and update selectors in `app/sf311_submitter.py`
+- **Cooldown**: Same vehicle only triggers one report every 5 minutes to prevent spam
+- **Logs**: `grep "[SF311]" web_pipeline.log`
