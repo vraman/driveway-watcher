@@ -1,6 +1,9 @@
 import asyncio
+import logging
 import pandas as pd
 from googletrans import Translator
+
+logger = logging.getLogger(__name__)
 
 # Wrap your existing logic in an async function
 async def main():
@@ -28,8 +31,8 @@ async def main():
     with open("translated_classes.json", "w") as f:
         json.dump(translated, f, indent=2, ensure_ascii=False)
 
-    print("Done. Saved translated_classes.json")
+    logger.info("Done. Saved translated_classes.json")
 
-# Add this to run the async function
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
     asyncio.run(main())

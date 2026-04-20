@@ -22,6 +22,7 @@ from pathlib import Path
 import uvicorn
 import os
 import secrets
+import hmac
 import json
 import asyncio
 import sqlite3
@@ -102,7 +103,9 @@ def init_db():
 # Authentication System
 # ============================================
 
-APP_PASSWORD = os.getenv("APP_PASSWORD", "changeme")
+APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+if not APP_PASSWORD:
+    raise RuntimeError("APP_PASSWORD environment variable must be set (see README for .env setup)")
 TOKEN_EXPIRY_HOURS = 24
 VALID_TOKENS: Dict[str, float] = {}  # token -> creation timestamp
 
@@ -114,7 +117,7 @@ def generate_token() -> str:
 
 def verify_password(password: str) -> bool:
     """Verify password against configured password."""
-    return password == APP_PASSWORD
+    return hmac.compare_digest(password.encode("utf-8"), APP_PASSWORD.encode("utf-8"))
 
 def is_valid_token(token: Optional[str]) -> bool:
     """Check if token is valid and not expired."""
@@ -473,7 +476,7 @@ def generate_frames():
                 start_time = time.time()
 
         except Exception as e:
-            print(f"[WebServer] Error generating frame: {e}")
+            logger.error(f"[WebServer] Error generating frame: {e}")
             time.sleep(0.1)
             continue
 
@@ -529,7 +532,7 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                         if old_thumb_path.exists():
                             old_thumb_path.unlink()
                     except Exception as e:
-                        print(f"[WebServer] Error removing old thumbnail: {e}")
+                        logger.error(f"[WebServer] Error removing old thumbnail: {e}")
 
                 # Save new thumbnail with annotations
                 try:
@@ -572,11 +575,11 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
 
                     cv2.imwrite(str(thumbnail_path), thumbnail, [cv2.IMWRITE_JPEG_QUALITY, 85])
                     existing_detection["thumbnail"] = thumbnail_filename
-                    print(f"[WebServer] Updated thumbnail: {thumbnail_filename}")
+                    logger.info(f"[WebServer] Updated thumbnail: {thumbnail_filename}")
                 except Exception as e:
-                    print(f"[WebServer] Error saving thumbnail: {e}")
+                    logger.error(f"[WebServer] Error saving thumbnail: {e}")
 
-            print(f"[WebServer] Detection updated: {vehicle_type} {make_model} ({license_plate}) - {status}")
+            logger.info(f"[WebServer] Detection updated: {vehicle_type} {make_model} ({license_plate}) - {status}")
 
             # Broadcast update to connected clients (schedule in event loop)
             if main_event_loop is not None:
@@ -598,7 +601,7 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                         main_event_loop
                     )
                 except Exception as e:
-                    print(f"[WebServer] Error broadcasting update: {e}")
+                    logger.error(f"[WebServer] Error broadcasting update: {e}")
         else:
             # Create new detection
             detection_id = len(detection_history) + 1
@@ -647,9 +650,9 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
 
                     # Save as JPEG
                     cv2.imwrite(str(thumbnail_path), thumbnail, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                    print(f"[WebServer] Saved thumbnail: {thumbnail_filename}")
+                    logger.info(f"[WebServer] Saved thumbnail: {thumbnail_filename}")
                 except Exception as e:
-                    print(f"[WebServer] Error saving thumbnail: {e}")
+                    logger.error(f"[WebServer] Error saving thumbnail: {e}")
                     thumbnail_filename = None
 
             # Generate UUID for database
@@ -681,7 +684,7 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                         if old_thumb_path.exists():
                             old_thumb_path.unlink()
                     except Exception as e:
-                        print(f"[WebServer] Error removing old thumbnail: {e}")
+                        logger.error(f"[WebServer] Error removing old thumbnail: {e}")
 
             # Save to database with deduplication
             try:
@@ -702,7 +705,7 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
 
                     if cursor.fetchone():
                         should_save = False
-                        print(f"[WebServer] Skipping duplicate detection for plate: {license_plate}")
+                        logger.info(f"[WebServer] Skipping duplicate detection for plate: {license_plate}")
 
                 if should_save:
                     # Prepare thumbnail as base64 and copy file with database UUID
@@ -721,7 +724,7 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                                 with open(db_thumbnail_path, 'wb') as f:
                                     f.write(thumbnail_data)
                         except Exception as e:
-                            print(f"[WebServer] Error encoding thumbnail: {e}")
+                            logger.error(f"[WebServer] Error encoding thumbnail: {e}")
 
                     # Insert into database
                     cursor.execute("""
@@ -741,13 +744,13 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                     ))
 
                     conn.commit()
-                    print(f"[WebServer] Saved to database: {db_detection_id}")
+                    logger.info(f"[WebServer] Saved to database: {db_detection_id}")
 
                 conn.close()
             except Exception as e:
-                print(f"[WebServer] Error saving to database: {e}")
+                logger.error(f"[WebServer] Error saving to database: {e}")
 
-            print(f"[WebServer] Detection added: {vehicle_type} {make_model} ({license_plate}) - {status}")
+            logger.info(f"[WebServer] Detection added: {vehicle_type} {make_model} ({license_plate}) - {status}")
 
             # Broadcast new detection to connected clients (schedule in event loop)
             if main_event_loop is not None:
@@ -769,7 +772,7 @@ def add_detection(vehicle_type: str, make_model: str, license_plate: str,
                         main_event_loop
                     )
                 except Exception as e:
-                    print(f"[WebServer] Error broadcasting new detection: {e}")
+                    logger.error(f"[WebServer] Error broadcasting new detection: {e}")
 
         # Update stats
         with stats_lock:
@@ -1485,4 +1488,4 @@ if __name__ == "__main__":
     # Standalone mode - for testing without the pipeline
     logger.info("Running in standalone test mode")
     logger.info("NOTE: No frames will appear without the pipeline running")
-    run_server(debug=True)
+    run_server(debug=False)

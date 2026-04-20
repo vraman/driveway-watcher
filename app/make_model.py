@@ -1,4 +1,5 @@
 import os
+import logging
 import csv
 from PIL import Image
 import json
@@ -8,6 +9,8 @@ import torch.nn.functional as F
 import torchvision.transforms as transforms
 import timm
 from huggingface_hub import hf_hub_download
+
+logger = logging.getLogger(__name__)
 
 IMG_SIZE = 384
 MODEL_NAMES = ["fold1.pth", "fold2.pth", "fold3.pth"]
@@ -40,13 +43,13 @@ def setup_environment():
     # Check for CUDA, then MPS (Apple Silicon), then fall back to CPU
     if torch.cuda.is_available():
         device = torch.device('cuda')
-        print("Using CUDA for vehicle classification")
+        logger.info("Using CUDA for vehicle classification")
     elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
         device = torch.device('mps')
-        print("Using MPS (Apple Silicon) for vehicle classification")
+        logger.info("Using MPS (Apple Silicon) for vehicle classification")
     else:
         device = torch.device('cpu')
-        print("Using CPU for vehicle classification (this may be slow)")
+        logger.info("Using CPU for vehicle classification (this may be slow)")
 
     with open("class_list.csv") as f:
         class_names = next(csv.reader(f))
@@ -58,9 +61,9 @@ def download_models(model_names, model_dir, repo_id):
     for name in model_names:
         local_path = os.path.join(model_dir, name)
         if not os.path.exists(local_path):
-            print(f"Downloading {name} from HF hub...")
+            logger.info(f"Downloading {name} from HF hub...")
             hf_hub_download(repo_id=repo_id, filename=name, local_dir=model_dir, local_dir_use_symlinks=False)
-            print(f"Downloaded {name}")
+            logger.info(f"Downloaded {name}")
 
 
 def load_models(model_names, model_dir, num_classes, device):
@@ -106,13 +109,13 @@ def _initialize_models():
     if _cached_models is not None:
         return  # Already initialized
     
-    print("Initializing vehicle classification models (one-time setup)...")
+    logger.info("Initializing vehicle classification models (one-time setup)...")
     _cached_device, _cached_class_names = setup_environment()
     download_models(MODEL_NAMES, MODEL_DIR, REPO_ID)
     _cached_models = load_models(MODEL_NAMES, MODEL_DIR, len(_cached_class_names), _cached_device)
     _cached_transform = get_transform(IMG_SIZE)
     _cached_label_map = load_translation()
-    print("Vehicle classification models loaded.")
+    logger.info("Vehicle classification models loaded.")
 
 def classify_vehicle(image):
     """

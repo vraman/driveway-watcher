@@ -4,10 +4,13 @@ Dog detection and tracking - detects when dogs stop to pee/poo.
 Tracks dog movement and detects when they stop moving (similar to vehicle parking logic).
 """
 from typing import Dict, List, Optional, Tuple, Any
+import logging
 import time
 import numpy as np
 import uuid
 from app.polygon import is_over_driveway
+
+logger = logging.getLogger(__name__)
 
 
 class DogTrackState:
@@ -178,7 +181,7 @@ class DogDetector:
                     )
 
                 self.tracked_dogs.add(session_track_id)
-                print(f"[Dog] 🐕 New dog #{track_id} detected ({location}) [session: {self.session_id}]")
+                logger.info(f"[Dog] 🐕 New dog #{track_id} detected ({location}) [session: {self.session_id}]")
 
             # Check if dog is stopped
             stopped_status = self._check_stopped_status(track)
@@ -186,7 +189,7 @@ class DogDetector:
             prev_state = track.state
 
             if prev_state != state:
-                print(f"[Dog] 🔄 Dog #{track_id} state transition: {prev_state} → {state}")
+                logger.info(f"[Dog] 🔄 Dog #{track_id} state transition: {prev_state} → {state}")
 
             track.state = state
 
@@ -212,7 +215,7 @@ class DogDetector:
                     over_driveway = is_over_driveway(bbox)
                     location = "driveway" if over_driveway else "street"
 
-                    print(f"[Dog] 💩 Dog #{track_id} STOPPED ({location})")
+                    logger.info(f"[Dog] 💩 Dog #{track_id} STOPPED ({location})")
 
                     # Update detection status to STOPPED
                     if self.detection_callback:
@@ -230,7 +233,7 @@ class DogDetector:
 
                     # Send notification if stopped in driveway
                     if over_driveway and self.email_notifier:
-                        print(f"[Dog] 🚨 Dog #{track_id} stopped in driveway - sending notification")
+                        logger.info(f"[Dog] 🚨 Dog #{track_id} stopped in driveway - sending notification")
                         self.email_notifier.send_notification(
                             track_id=track_id,
                             state='DOG_STOPPED',
@@ -241,7 +244,7 @@ class DogDetector:
             else:  # MOVING
                 if prev_state == 'STOPPED':
                     duration = track.time_stationary()
-                    print(f"[Dog] 🐕 Dog #{track_id} started moving after {duration:.1f}s")
+                    logger.info(f"[Dog] 🐕 Dog #{track_id} started moving after {duration:.1f}s")
                 track.stopped_start_time = None
 
         # Clean up old tracks
