@@ -4,6 +4,7 @@ SF311 automated report submission for blocked driveway violations.
 Integrates with parking detection to automatically submit reports when
 vehicles park over the driveway polygon.
 """
+import logging
 import os
 import time
 import tempfile
@@ -14,6 +15,8 @@ from datetime import datetime
 import cv2
 
 from playwright.sync_api import sync_playwright, Page, TimeoutError as PlaywrightTimeout
+
+logger = logging.getLogger(__name__)
 
 
 FORM_URL = (
@@ -66,11 +69,11 @@ class SF311Submitter:
 
         # Validate configuration
         if not self.address:
-            print("[SF311] WARNING: Address not configured. SF311 submissions disabled.")
+            logger.warning("[SF311] WARNING: Address not configured. SF311 submissions disabled.")
             self.enabled = False
         else:
             self.enabled = True
-            print(f"[SF311] Initialized for address: {self.address}")
+            logger.info(f"[SF311] Initialized for address: {self.address}")
 
     def should_submit(self, track_id: int) -> bool:
         """
@@ -115,7 +118,7 @@ class SF311Submitter:
         if not self.enabled:
             return (False, {"error": "SF311 submitter not enabled"})
 
-        print(f"[SF311] Filing report for {vehicle_description} ({license_plate})")
+        logger.info(f"[SF311] Filing report for {vehicle_description} ({license_plate})")
 
         # Decode base64 image to frame if provided
         frame = None
@@ -133,9 +136,9 @@ class SF311Submitter:
                 nparr = np.frombuffer(img_bytes, np.uint8)
                 # Decode to OpenCV image
                 frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-                print(f"[SF311] Decoded image from base64: {frame.shape if frame is not None else 'failed'}")
+                logger.info(f"[SF311] Decoded image from base64: {frame.shape if frame is not None else 'failed'}")
             except Exception as e:
-                print(f"[SF311] Failed to decode image: {e}")
+                logger.error(f"[SF311] Failed to decode image: {e}")
                 frame = None
 
         # Run submission in background thread
@@ -150,7 +153,7 @@ class SF311Submitter:
                         tmp_path = tmp_file.name
                         cv2.imwrite(tmp_path, frame)
                         image_path = tmp_path
-                        print(f"[SF311] Saved image to: {image_path}")
+                        logger.info(f"[SF311] Saved image to: {image_path}")
 
                 # Submit the report
                 success = self._do_submission(
@@ -176,7 +179,7 @@ class SF311Submitter:
                         pass
 
             except Exception as e:
-                print(f"[SF311] Error in submission thread: {e}")
+                logger.error(f"[SF311] Error in submission thread: {e}")
                 result_container["success"] = False
                 result_container["result"] = {"error": str(e)}
 
@@ -213,7 +216,7 @@ class SF311Submitter:
             True if submission was queued
         """
         if not self.should_submit(track_id):
-            print(f"[SF311] Skipping report for vehicle #{track_id} (cooldown)")
+            logger.info(f"[SF311] Skipping report for vehicle #{track_id} (cooldown)")
             return False
 
         # Run submission in background thread
@@ -223,7 +226,7 @@ class SF311Submitter:
             daemon=True,
         )
         thread.start()
-        print(f"[SF311] 📝 Queued report submission for vehicle #{track_id}")
+        logger.info(f"[SF311] 📝 Queued report submission for vehicle #{track_id}")
         return True
 
     def _submit_report_threaded(
@@ -257,9 +260,9 @@ class SF311Submitter:
             if success:
                 # Update last submission time
                 self.last_submission[track_id] = time.time()
-                print(f"[SF311] ✅ Successfully submitted report for vehicle #{track_id}")
+                logger.info(f"[SF311] ✅ Successfully submitted report for vehicle #{track_id}")
             else:
-                print(f"[SF311] ⚠️  Failed to submit report for vehicle #{track_id}")
+                logger.error(f"[SF311] ⚠️  Failed to submit report for vehicle #{track_id}")
 
             # Cleanup temp file
             if image_path and os.path.exists(image_path):
@@ -269,7 +272,7 @@ class SF311Submitter:
                     pass
 
         except Exception as e:
-            print(f"[SF311] Error submitting report for vehicle #{track_id}: {e}")
+            logger.error(f"[SF311] Error submitting report for vehicle #{track_id}: {e}")
 
     def _save_annotated_frame(
         self, track_id: int, bbox: tuple, frame: Any
@@ -322,7 +325,7 @@ class SF311Submitter:
                 return tmp_path
 
         except Exception as e:
-            print(f"[SF311] Failed to save annotated frame: {e}")
+            logger.error(f"[SF311] Failed to save annotated frame: {e}")
             return None
 
     def _do_submission(
@@ -349,10 +352,10 @@ class SF311Submitter:
                 page = context.new_page()
                 page.set_default_timeout(10000)
 
-                print(f"[SF311] Opening form: {FORM_URL}")
+                logger.info(f"[SF311] Opening form: {FORM_URL}")
                 page.goto(FORM_URL, timeout=30000, wait_until="networkidle")
                 page.wait_for_timeout(500)  # Wait for page to fully render
-                print("[SF311] Page loaded")
+                logger.info("[SF311] Page loaded")
 
                 # Handle initial screens
                 self._maybe_click_start(page)
@@ -381,7 +384,7 @@ class SF311Submitter:
                 return submitted
 
         except Exception as e:
-            print(f"[SF311] Submission error: {e}")
+            logger.error(f"[SF311] Submission error: {e}")
             return False
 
     def _maybe_click_start(self, page: Page) -> None:
@@ -389,7 +392,7 @@ class SF311Submitter:
         try:
             start_button = page.get_by_role("button", name="Start")
             if start_button.is_visible(timeout=2000):
-                print("[SF311] Clicking Start button")
+                logger.info("[SF311] Clicking Start button")
                 start_button.click()
                 return
         except Exception:
@@ -398,7 +401,7 @@ class SF311Submitter:
         try:
             start_link = page.get_by_role("link", name="Start")
             if start_link.is_visible(timeout=2000):
-                print("[SF311] Clicking Start link")
+                logger.info("[SF311] Clicking Start link")
                 start_link.click()
         except Exception:
             pass
@@ -411,13 +414,13 @@ class SF311Submitter:
                 try:
                     btn = page.get_by_role("button", name=label, exact=False)
                     if btn.is_visible(timeout=3000):
-                        print(f"[SF311] Clicking {label} button (attempt {attempt + 1})")
+                        logger.info(f"[SF311] Clicking {label} button (attempt {attempt + 1})")
                         btn.click()
                         page.wait_for_timeout(500)  # Wait for page to load
                         return
                 except Exception as e:
                     if attempt == 2:  # Log on last attempt
-                        print(f"[SF311] Could not find {label} button: {e}")
+                        logger.info(f"[SF311] Could not find {label} button: {e}")
                     continue
 
             # Wait a bit before retrying
@@ -429,7 +432,7 @@ class SF311Submitter:
             if page.get_by_text("Please enter a password", exact=False).first.is_visible(
                 timeout=2000
             ):
-                print("[SF311] Handling password prompt")
+                logger.info("[SF311] Handling password prompt")
                 page.get_by_label("Password", exact=False).fill(self.session_password)
                 page.get_by_label("Confirm password", exact=False).fill(
                     self.session_password
@@ -444,29 +447,29 @@ class SF311Submitter:
         # Address - handle map search box with pin confirmation
         try:
             # Find the map search box by placeholder
-            print("[SF311] Looking for map search box...")
+            logger.info("[SF311] Looking for map search box...")
             address_input = page.get_by_placeholder("Find address or place", exact=False)
 
-            print(f"[SF311] Typing address into map search: {self.address}")
+            logger.info(f"[SF311] Typing address into map search: {self.address}")
             address_input.fill(self.address)
             page.wait_for_timeout(500)  # Wait for search results/autocomplete
 
             # Try pressing Enter to search
             try:
                 address_input.press("Enter")
-                print("[SF311] Pressed Enter to search")
+                logger.info("[SF311] Pressed Enter to search")
                 page.wait_for_timeout(4000)  # Wait for map to update with pin
             except Exception:
                 pass
 
 
             # Look for and click the blue map pin to populate Location box
-            print("[SF311] Looking for blue pin on map...")
+            logger.info("[SF311] Looking for blue pin on map...")
             pin_clicked = False
 
             # Find the map element and click at the center (where the pin should be after search)
             try:
-                print("[SF311] Finding map element and clicking pin...")
+                logger.info("[SF311] Finding map element and clicking pin...")
                 # Use the actual map container: #dform_widget_le_gis_citizen
                 map_elem = page.locator("#dform_widget_le_gis_citizen").first
                 box = map_elem.bounding_box()
@@ -477,69 +480,69 @@ class SF311Submitter:
                     center_x = box['x'] + box['width'] / 2
                     center_y = box['y'] + box['height'] / 2
 
-                    print(f"[SF311] Map at: x={box['x']:.0f}, y={box['y']:.0f}, w={box['width']:.0f}, h={box['height']:.0f}")
-                    print(f"[SF311] Clicking at map center: ({center_x:.0f}, {center_y:.0f})")
+                    logger.info(f"[SF311] Map at: x={box['x']:.0f}, y={box['y']:.0f}, w={box['width']:.0f}, h={box['height']:.0f}")
+                    logger.info(f"[SF311] Clicking at map center: ({center_x:.0f}, {center_y:.0f})")
 
                     page.mouse.click(center_x, center_y)
-                    print("[SF311] Clicked pin at map center")
+                    logger.info("[SF311] Clicked pin at map center")
                     pin_clicked = True
                     page.wait_for_timeout(500)  # Wait for Location box to populate
                 else:
-                    print("[SF311] Could not get map bounding box")
+                    logger.info("[SF311] Could not get map bounding box")
             except Exception as e:
-                print(f"[SF311] Map-relative click failed: {e}")
+                logger.info(f"[SF311] Map-relative click failed: {e}")
 
             # Try Playwright click on SVG image element
             if not pin_clicked:
                 try:
-                    print("[SF311] Trying Playwright click on SVG image...")
+                    logger.info("[SF311] Trying Playwright click on SVG image...")
                     svg_images = page.locator("svg image")
                     count = svg_images.count()
-                    print(f"[SF311] Found {count} SVG image elements")
+                    logger.info(f"[SF311] Found {count} SVG image elements")
                     if count > 0:
                         svg_images.first.click(force=True)  # Force click even if not visible
-                        print("[SF311] Clicked first SVG image with force=True")
+                        logger.info("[SF311] Clicked first SVG image with force=True")
                         pin_clicked = True
                         page.wait_for_timeout(500)
                 except Exception as e:
-                    print(f"[SF311] SVG image click failed: {e}")
+                    logger.info(f"[SF311] SVG image click failed: {e}")
 
             # Try XPath approach
             if not pin_clicked:
                 try:
-                    print("[SF311] Trying XPath for search-pointer...")
+                    logger.info("[SF311] Trying XPath for search-pointer...")
                     pin = page.locator("xpath=//*[local-name()='image' and contains(@*[local-name()='href'], 'search-pointer')]").first
                     if pin.is_visible(timeout=2000):
                         pin.click(force=True)
-                        print("[SF311] Clicked pin using XPath")
+                        logger.info("[SF311] Clicked pin using XPath")
                         pin_clicked = True
                         page.wait_for_timeout(500)
                 except Exception as e:
-                    print(f"[SF311] XPath approach failed: {e}")
+                    logger.info(f"[SF311] XPath approach failed: {e}")
 
             if not pin_clicked:
-                print("[SF311] Could not click map pin, location may not be confirmed")
+                logger.info("[SF311] Could not click map pin, location may not be confirmed")
 
             # Click Next to proceed after location is confirmed
             try:
-                print("[SF311] Looking for Next button after location selection...")
+                logger.info("[SF311] Looking for Next button after location selection...")
                 next_btn = page.get_by_role("button", name="Next", exact=False)
                 if next_btn.is_visible(timeout=3000):
                     next_btn.click()
-                    print("[SF311] Clicked Next after location")
+                    logger.info("[SF311] Clicked Next after location")
                     page.wait_for_timeout(500)
             except Exception as e:
-                print(f"[SF311] Could not click Next button: {e}")
+                logger.info(f"[SF311] Could not click Next button: {e}")
 
-            print(f"[SF311] Address/location selection completed")
+            logger.info(f"[SF311] Address/location selection completed")
         except Exception as e:
-            print(f"[SF311] Error with address search: {e}")
+            logger.error(f"[SF311] Error with address search: {e}")
 
         # Cross street
         if self.cross_street:
             try:
                 page.get_by_label("Cross Street", exact=False).fill(self.cross_street)
-                print(f"[SF311] Filled cross street: {self.cross_street}")
+                logger.info(f"[SF311] Filled cross street: {self.cross_street}")
             except Exception:
                 pass
 
@@ -547,7 +550,7 @@ class SF311Submitter:
         if self.neighborhood:
             try:
                 page.get_by_label("Neighborhood", exact=False).fill(self.neighborhood)
-                print(f"[SF311] Filled neighborhood: {self.neighborhood}")
+                logger.info(f"[SF311] Filled neighborhood: {self.neighborhood}")
             except Exception:
                 pass
 
@@ -558,17 +561,17 @@ class SF311Submitter:
 
         # Select Nature of Request dropdown: "Blocking My Driveway - Citation Only"
         try:
-            print("[SF311] Selecting 'Blocking My Driveway - Citation Only'...")
+            logger.info("[SF311] Selecting 'Blocking My Driveway - Citation Only'...")
             page.select_option("select:has-text('Nature of Request'), [name*='nature'], [id*='nature']",
                              label="Blocking My Driveway - Citation Only", timeout=1000)
-            print("[SF311] Selected nature of request")
+            logger.info("[SF311] Selected nature of request")
         except Exception:
             try:
                 # Try by label
                 page.get_by_label("Nature of Request", exact=False).select_option(label="Blocking My Driveway - Citation Only", timeout=1000)
-                print("[SF311] Selected nature of request via label")
+                logger.info("[SF311] Selected nature of request via label")
             except Exception as e:
-                print(f"[SF311] Could not select nature of request: {e}")
+                logger.info(f"[SF311] Could not select nature of request: {e}")
 
         # Parse make and model from make_model string (e.g., "White Toyota Camry")
         vehicle_make = "Unknown"
@@ -590,38 +593,38 @@ class SF311Submitter:
         # Fill Vehicle Make
         try:
             page.get_by_label("Vehicle Make", exact=False).fill(vehicle_make)
-            print(f"[SF311] Filled vehicle make: {vehicle_make}")
+            logger.info(f"[SF311] Filled vehicle make: {vehicle_make}")
         except Exception:
-            print("[SF311] Could not fill vehicle make")
+            logger.info("[SF311] Could not fill vehicle make")
 
         # Fill Vehicle Model
         try:
             page.get_by_label("Vehicle Model", exact=False).fill(vehicle_model)
-            print(f"[SF311] Filled vehicle model: {vehicle_model}")
+            logger.info(f"[SF311] Filled vehicle model: {vehicle_model}")
         except Exception:
-            print("[SF311] Could not fill vehicle model")
+            logger.info("[SF311] Could not fill vehicle model")
 
         # Select Vehicle Type: "Car (4 door)"
         try:
             page.get_by_label("Vehicle Type", exact=False).select_option(label="Car (4 door)")
-            print("[SF311] Selected vehicle type: Car (4 door)")
+            logger.info("[SF311] Selected vehicle type: Car (4 door)")
         except Exception:
-            print("[SF311] Could not select vehicle type")
+            logger.info("[SF311] Could not select vehicle type")
 
         # Fill Vehicle Color
         try:
             page.get_by_label("Vehicle Color", exact=False).fill(vehicle_color)
-            print(f"[SF311] Filled vehicle color: {vehicle_color}")
+            logger.info(f"[SF311] Filled vehicle color: {vehicle_color}")
         except Exception:
-            print("[SF311] Could not fill vehicle color")
+            logger.info("[SF311] Could not fill vehicle color")
 
         # Fill License Plate Number
         if license_plate:
             try:
                 page.get_by_label("License Plate", exact=False).fill(license_plate)
-                print(f"[SF311] Filled license plate: {license_plate}")
+                logger.info(f"[SF311] Filled license plate: {license_plate}")
             except Exception:
-                print("[SF311] Could not fill license plate")
+                logger.info("[SF311] Could not fill license plate")
 
         # Upload photo
         if image_path and os.path.exists(image_path):
@@ -630,23 +633,23 @@ class SF311Submitter:
                 file_input = page.get_by_label("Upload", exact=False)
                 if file_input.is_visible(timeout=2000):
                     file_input.set_input_files(image_path)
-                    print(f"[SF311] Uploaded photo: {image_path}")
+                    logger.info(f"[SF311] Uploaded photo: {image_path}")
                 else:
                     # Try generic file input
                     page.set_input_files("input[type=file]", image_path)
-                    print(f"[SF311] Uploaded photo via file input")
+                    logger.info(f"[SF311] Uploaded photo via file input")
             except Exception as e:
-                print(f"[SF311] Could not upload photo: {e}")
+                logger.info(f"[SF311] Could not upload photo: {e}")
         
         self._fill_description(page, description)
 
         # Click Next
         try:
             page.get_by_role("button", name="Next", exact=False).click()
-            print("[SF311] Clicked Next after vehicle details")
+            logger.info("[SF311] Clicked Next after vehicle details")
             page.wait_for_timeout(1000)
         except Exception as e:
-            print(f"[SF311] Could not click Next: {e}")
+            logger.info(f"[SF311] Could not click Next: {e}")
 
 
     def _build_description(
@@ -679,14 +682,14 @@ class SF311Submitter:
         """Fill description field (best-effort)."""
         try:
             page.get_by_label("Description", exact=False).fill(description)
-            print(f"[SF311] Filled description: {description[:100]}...")
+            logger.info(f"[SF311] Filled description: {description[:100]}...")
         except Exception:
             try:
                 # Try generic textbox
                 page.get_by_role("textbox").first.fill(description)
-                print("[SF311] Filled description via textbox")
+                logger.info("[SF311] Filled description via textbox")
             except Exception:
-                print("[SF311] Could not fill description")
+                logger.info("[SF311] Could not fill description")
 
     def _upload_photo(self, page: Page, image_path: str) -> None:
         """Upload photo (best-effort)."""
@@ -698,7 +701,7 @@ class SF311Submitter:
             file_input = page.get_by_label("Upload", exact=False)
             if file_input.is_visible(timeout=2000):
                 file_input.set_input_files(image_path)
-                print(f"[SF311] Uploaded photo: {image_path}")
+                logger.info(f"[SF311] Uploaded photo: {image_path}")
                 return
         except Exception:
             pass
@@ -706,23 +709,23 @@ class SF311Submitter:
         try:
             # Try generic file input
             page.set_input_files("input[type=file]", image_path)
-            print(f"[SF311] Uploaded photo via file input")
+            logger.info(f"[SF311] Uploaded photo via file input")
         except Exception:
-            print("[SF311] Could not upload photo")
+            logger.info("[SF311] Could not upload photo")
 
     def _fill_contact_info(self, page: Page) -> None:
         """Fill contact information (best-effort)."""
         try:
             self._fill_contact_info_impl(page)
         except Exception as e:
-            print(f"[SF311] Error in contact info filling: {e}")
+            logger.error(f"[SF311] Error in contact info filling: {e}")
             import traceback
             traceback.print_exc()
 
     def _fill_contact_info_impl(self, page: Page) -> None:
         """Internal implementation of contact info filling."""
         # Wait for page to be ready
-        print("[SF311] Waiting for contact info page to load...")
+        logger.info("[SF311] Waiting for contact info page to load...")
         page.wait_for_timeout(500)
 
         # Split full name into first and last name
@@ -741,9 +744,9 @@ class SF311Submitter:
             try:
                 # Try input with name/id attribute containing "first"
                 page.locator("input[name*='first' i], input[id*='first' i]").first.fill(first_name)
-                print(f"[SF311] Filled first name: {first_name}")
+                logger.info(f"[SF311] Filled first name: {first_name}")
             except Exception as e:
-                print(f"[SF311] Could not fill first name: {e}")
+                logger.info(f"[SF311] Could not fill first name: {e}")
             page.wait_for_timeout(300)
 
         # Fill Last Name - try input selector directly
@@ -751,18 +754,18 @@ class SF311Submitter:
             try:
                 # Try input with name/id attribute containing "last"
                 page.locator("input[name*='last' i], input[id*='last' i]").first.fill(last_name)
-                print(f"[SF311] Filled last name: {last_name}")
+                logger.info(f"[SF311] Filled last name: {last_name}")
             except Exception as e:
-                print(f"[SF311] Could not fill last name: {e}")
+                logger.info(f"[SF311] Could not fill last name: {e}")
             page.wait_for_timeout(300)
 
         # Fill Phone - try multiple selectors
-        print(f"[SF311] Attempting to fill phone field...")
+        logger.info(f"[SF311] Attempting to fill phone field...")
         if self.contact_phone:
             phone_filled = False
             # Strip special characters from phone (keep only digits)
             phone_digits = ''.join(c for c in self.contact_phone if c.isdigit())
-            print(f"[SF311] Phone number (digits only): {phone_digits}")
+            logger.info(f"[SF311] Phone number (digits only): {phone_digits}")
 
             # Try various selectors for phone
             phone_selectors = [
@@ -774,18 +777,18 @@ class SF311Submitter:
 
             for selector_name, selector_func in phone_selectors:
                 try:
-                    print(f"[SF311] Trying phone selector: {selector_name}")
+                    logger.info(f"[SF311] Trying phone selector: {selector_name}")
                     field = selector_func()
                     field.fill(phone_digits)
-                    print(f"[SF311] Filled phone using {selector_name}: {phone_digits}")
+                    logger.info(f"[SF311] Filled phone using {selector_name}: {phone_digits}")
                     phone_filled = True
                     break
                 except Exception as e:
-                    print(f"[SF311] Phone selector {selector_name} failed: {e}")
+                    logger.info(f"[SF311] Phone selector {selector_name} failed: {e}")
                     continue
 
             if not phone_filled:
-                print(f"[SF311] Could not fill phone field (tried {len(phone_selectors)} selectors)")
+                logger.info(f"[SF311] Could not fill phone field (tried {len(phone_selectors)} selectors)")
 
         # Fill Email - try multiple selectors
         if self.contact_email:
@@ -800,53 +803,53 @@ class SF311Submitter:
 
             for selector_name, selector_func in email_selectors:
                 try:
-                    print(f"[SF311] Trying email selector: {selector_name}")
+                    logger.info(f"[SF311] Trying email selector: {selector_name}")
                     field = selector_func()
                     field.fill(self.contact_email)
-                    print(f"[SF311] Filled email using {selector_name}: {self.contact_email}")
+                    logger.info(f"[SF311] Filled email using {selector_name}: {self.contact_email}")
                     email_filled = True
                     break
                 except Exception as e:
-                    print(f"[SF311] Email selector {selector_name} failed: {e}")
+                    logger.info(f"[SF311] Email selector {selector_name} failed: {e}")
                     continue
 
             if not email_filled:
-                print(f"[SF311] Could not fill email field (tried {len(email_selectors)} selectors)")
+                logger.info(f"[SF311] Could not fill email field (tried {len(email_selectors)} selectors)")
 
         # Click Next to proceed
         try:
             page.get_by_role("button", name="Next", exact=False).click()
-            print("[SF311] Clicked Next after contact info")
+            logger.info("[SF311] Clicked Next after contact info")
             page.wait_for_timeout(1000)
         except Exception as e:
-            print(f"[SF311] Could not click Next after contact info: {e}")
+            logger.info(f"[SF311] Could not click Next after contact info: {e}")
 
     def _navigate_to_submit(self, page: Page) -> None:
         """Click final Next button after contact info to reach submit page."""
         try:
             btn = page.get_by_role("button", name="Next", exact=False)
             if btn.is_visible(timeout=2000):
-                print(f"[SF311] Clicking final Next to reach Submit page")
+                logger.info(f"[SF311] Clicking final Next to reach Submit page")
                 btn.click()
                 page.wait_for_timeout(3000)  # Wait 3 seconds for submit page to load
         except Exception as e:
-            print(f"[SF311] Could not click final Next: {e}")
+            logger.info(f"[SF311] Could not click final Next: {e}")
 
     def _submit_form(self, page: Page) -> bool:
         """Attempt final form submission."""
         try:
-            print("[SF311] Waiting for Submit button to appear...")
+            logger.info("[SF311] Waiting for Submit button to appear...")
             submit_btn = page.get_by_role("button", name="Submit", exact=False)
 
             # Wait up to 30 seconds for the submit button to become visible
             if submit_btn.is_visible(timeout=30000):
-                print("[SF311] Submit button found!")
-                print("\n" + "="*70)
-                print("[SF311] ⚠️  MANUAL REVIEW MODE")
-                print("[SF311] Form has been filled out and is ready to submit")
-                print("[SF311] Browser will stay open for 5 MINUTES for manual review")
-                print("[SF311] Please review the form and click Submit manually if correct")
-                print("="*70 + "\n")
+                logger.info("[SF311] Submit button found!")
+                logger.info("\n" + "="*70)
+                logger.warning("[SF311] ⚠️  MANUAL REVIEW MODE")
+                logger.info("[SF311] Form has been filled out and is ready to submit")
+                logger.info("[SF311] Browser will stay open for 5 MINUTES for manual review")
+                logger.info("[SF311] Please review the form and click Submit manually if correct")
+                logger.info("="*70 + "\n")
 
                 # Keep browser open for 5 minutes for manual review
                 page.wait_for_timeout(300000)  # 5 minutes = 300000 ms
@@ -866,13 +869,13 @@ class SF311Submitter:
                 # except Exception:
                 #     pass
 
-                print("[SF311] Manual review period ended - closing browser")
+                logger.info("[SF311] Manual review period ended - closing browser")
                 return True
             else:
-                print("[SF311] Submit button not visible after 30 seconds")
+                logger.info("[SF311] Submit button not visible after 30 seconds")
                 return False
         except Exception as e:
-            print(f"[SF311] Submit button not found or error: {e}")
+            logger.error(f"[SF311] Submit button not found or error: {e}")
 
         return False
 

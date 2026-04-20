@@ -13,11 +13,14 @@ from gi.repository import Gst, GObject, GLib
 import threading
 import queue
 import time
+import logging
 import numpy as np
 from PIL import Image
 import concurrent.futures
 import os
 import sys
+
+logger = logging.getLogger(__name__)
 
 from app.tracker import track_objects, VehicleResultCache
 from app.polygon import is_over_driveway, driveway_poly
@@ -133,7 +136,7 @@ def yolo_worker():
     if approval_required:
         api_client = APIClient(api_url=api_backend_url)
         api_client.start_websocket()
-        print(f"[API Client] Connected to {api_backend_url}, approval workflow enabled")
+        logger.info(f"[API Client] Connected to {api_backend_url}, approval workflow enabled")
 
     # Initialize email notifier (reads config from environment)
     email_notifier = EmailNotifier(
@@ -162,7 +165,7 @@ def yolo_worker():
         action_type = approval_data.get('action_type')
         detection = approval_data.get('detection', {})
 
-        print(f"[Approval] Received approval for {detection_id}, action: {action_type}")
+        logger.info(f"[Approval] Received approval for {detection_id}, action: {action_type}")
 
         if action_type == 'file_311' and sf311_submitter:
             # Extract detection info
@@ -174,11 +177,11 @@ def yolo_worker():
             # Falls back to image_base64 if raw not available
             image_base64 = detection.get('raw_image_base64') or detection.get('image_base64')
 
-            print(f"[SF311] Filing report for {vehicle_make_model} ({license_plate})")
+            logger.info(f"[SF311] Filing report for {vehicle_make_model} ({license_plate})")
             if detection.get('raw_image_base64'):
-                print(f"[SF311] Using raw frame (no annotations) for filing")
+                logger.info(f"[SF311] Using raw frame (no annotations) for filing")
             else:
-                print(f"[SF311] Using annotated frame (raw not available)")
+                logger.info(f"[SF311] Using annotated frame (raw not available)")
 
             # File SF311 report with raw image
             success, result = sf311_submitter.file_report(
@@ -189,15 +192,15 @@ def yolo_worker():
             )
 
             if success:
-                print(f"[SF311] ✅ Report filed successfully: {result}")
+                logger.info(f"[SF311] ✅ Report filed successfully: {result}")
                 if api_client:
                     api_client.report_action_complete(detection_id, result)
             else:
-                print(f"[SF311] ❌ Failed to file report: {result}")
+                logger.error(f"[SF311] ❌ Failed to file report: {result}")
                 if api_client:
                     api_client.report_action_failed(detection_id, str(result))
         else:
-            print(f"[Approval] Action {action_type} not configured")
+            logger.info(f"[Approval] Action {action_type} not configured")
 
     if api_client:
         api_client.set_approval_callback(handle_approval)
@@ -238,7 +241,7 @@ def yolo_worker():
             continue
 
         # Run YOLO detection/tracking (all classes in one call to avoid tracker confusion)
-        print(f"[YOLO Worker] Processing frame {frame.shape}")
+        logger.info(f"[YOLO Worker] Processing frame {frame.shape}")
         # Track all classes in one call: person=0, car=2, motorcycle=3, bus=5, truck=7, dog=16
         all_detections = track_objects(frame, persist=True, classes=[0, 2, 3, 5, 7, 16])
 
@@ -247,7 +250,7 @@ def yolo_worker():
         dog_detections = [d for d in all_detections if d.get('cls_id') == 16]
         person_detections = [d for d in all_detections if d.get('cls_id') == 0]
 
-        print(f"[YOLO Worker] Found {len(vehicle_detections)} vehicle tracks, {len(dog_detections)} dog tracks, {len(person_detections)} person tracks")
+        logger.info(f"[YOLO Worker] Found {len(vehicle_detections)} vehicle tracks, {len(dog_detections)} dog tracks, {len(person_detections)} person tracks")
 
         detections = vehicle_detections  # For backward compatibility with existing code
 
@@ -319,7 +322,7 @@ def yolo_worker():
                 cached_result = vehicle_cache.get(track_id)
                 if cached_result is not None:
                     # Use cached results
-                    print(f"[Vehicle {i}] Using cached results for track_id={track_id}")
+                    logger.info(f"[Vehicle {i}] Using cached results for track_id={track_id}")
                     vehicle_results.append({
                         "index": i,
                         "bbox": (x1, y1, x2, y2),
@@ -330,7 +333,7 @@ def yolo_worker():
                     continue
 
             # Need to process this vehicle
-            print(f"[Vehicle {i}] No cached results for track_id={track_id}, will process")
+            logger.info(f"[Vehicle {i}] No cached results for track_id={track_id}, will process")
             crop_bgr = frame[y1:y2, x1:x2].copy()
             crop_rgb = crop_bgr[..., ::-1]
             pil_crop = Image.fromarray(crop_rgb)
@@ -359,26 +362,26 @@ def yolo_worker():
                             "make_model": res.get("make_model", "unknown"),
                             "lpr": res.get("lpr", [])
                         })
-                        print(f"[Cache] Stored results for track_id={track_id}")
+                        logger.info(f"[Cache] Stored results for track_id={track_id}")
 
                 except concurrent.futures.TimeoutError:
                     gather_time = time.time() - gather_start
-                    print(f"[YOLO Worker] Individual future timeout after {gather_time:.2f}s")
+                    logger.warning(f"[YOLO Worker] Individual future timeout after {gather_time:.2f}s")
                     continue
                 except Exception as e:
-                    print(f"[YOLO Worker] object processing error: {e}")
+                    logger.error(f"[YOLO Worker] object processing error: {e}")
         except concurrent.futures.TimeoutError:
             gather_time = time.time() - gather_start
-            print(f"[YOLO Worker] ⚠️  Overall timeout after {gather_time:.2f}s - {completed_count}/{len(futures)} vehicles processed")
+            logger.warning(f"[YOLO Worker] ⚠️  Overall timeout after {gather_time:.2f}s - {completed_count}/{len(futures)} vehicles processed")
 
         gather_time = time.time() - gather_start
         if completed_count < len(futures):
-            print(f"[YOLO Worker] Completed {completed_count}/{len(futures)} futures in {gather_time:.2f}s")
+            logger.info(f"[YOLO Worker] Completed {completed_count}/{len(futures)} futures in {gather_time:.2f}s")
         else:
-            print(f"[YOLO Worker] All {completed_count} futures completed in {gather_time:.2f}s")
+            logger.info(f"[YOLO Worker] All {completed_count} futures completed in {gather_time:.2f}s")
             if first_run:
                 first_run = False
-                print("[YOLO Worker] ✅ Models loaded, switching to faster timeouts")
+                logger.info("[YOLO Worker] ✅ Models loaded, switching to faster timeouts")
 
         # Get scene description if available (updates cached description)
         if scene_future is not None:
@@ -386,11 +389,11 @@ def yolo_worker():
                 new_description = scene_future.result(timeout=SCENE_DESC_CHECK_TIMEOUT)
                 if new_description:
                     scene_description = new_description  # Update cache
-                    print(f"[Scene] Description updated: {scene_description[:100]}...")
+                    logger.info(f"[Scene] Description updated: {scene_description[:100]}...")
             except concurrent.futures.TimeoutError:
-                print(f"[Scene] Description still processing (non-blocking, using cached)")
+                logger.info(f"[Scene] Description still processing (non-blocking, using cached)")
             except Exception as e:
-                print(f"[Scene] Description error: {e}")
+                logger.error(f"[Scene] Description error: {e}")
 
         # Update parking detector
         parking_status = None
@@ -421,10 +424,10 @@ def yolo_worker():
 
                 over_driveway = is_over_driveway(bbox)
                 if not over_driveway:
-                    print(f"[Parking] Vehicle #{track_id} parked on street - skipping approval")
+                    logger.info(f"[Parking] Vehicle #{track_id} parked on street - skipping approval")
                     continue
 
-                print(f"[Parking] 🅿️  NEW: Vehicle #{track_id} parked in DRIVEWAY - submitting for approval")
+                logger.info(f"[Parking] 🅿️  NEW: Vehicle #{track_id} parked in DRIVEWAY - submitting for approval")
 
                 # Submit to API backend for approval workflow
                 if api_client and track_id not in submitted_detections:
@@ -459,9 +462,9 @@ def yolo_worker():
 
                     if detection_id:
                         submitted_detections[track_id] = detection_id
-                        print(f"[API] ✅ Submitted detection {detection_id} for vehicle #{track_id}")
+                        logger.info(f"[API] ✅ Submitted detection {detection_id} for vehicle #{track_id}")
                     else:
-                        print(f"[API] ❌ Failed to submit detection for vehicle #{track_id}")
+                        logger.error(f"[API] ❌ Failed to submit detection for vehicle #{track_id}")
 
         # Push annotated frame to web server queue
         try:
@@ -483,15 +486,15 @@ def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, 
     x1,y1,x2,y2 = bbox
     track_id = det.get('track_id', 'unknown')
 
-    print(f"[Object {idx}] Starting processing for track_id={track_id}, first_run={is_first_run}")
+    logger.info(f"[Object {idx}] Starting processing for track_id={track_id}, first_run={is_first_run}")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         lpr_start = time.time()
         f_lpr = ex.submit(read_plate_from_image, pil_crop)
-        print(f"[Object {idx}] LPR task submitted")
+        logger.info(f"[Object {idx}] LPR task submitted")
         mm_start = time.time()
         f_mm  = ex.submit(classify_vehicle, pil_crop)
-        print(f"[Object {idx}] Make/model task submitted")
+        logger.info(f"[Object {idx}] Make/model task submitted")
 
         lpr_results = []
         mm_label = None
@@ -499,34 +502,34 @@ def process_vehicle_object(idx: int, det: Dict[str,Any], pil_crop: Image.Image, 
         lpr_timeout = FIRST_RUN_TIMEOUT if is_first_run else NORMAL_RUN_TIMEOUT
         mm_timeout = FIRST_RUN_TIMEOUT if is_first_run else NORMAL_RUN_TIMEOUT
 
-        print(f"[Object {idx}] Waiting for LPR (timeout={lpr_timeout:.0f}s)...")
+        logger.info(f"[Object {idx}] Waiting for LPR (timeout={lpr_timeout:.0f}s)...")
         try:
             lpr_results = f_lpr.result(timeout=lpr_timeout)
             lpr_elapsed = time.time() - lpr_start
-            print(f"[Object {idx}] LPR completed in {lpr_elapsed:.2f}s")
+            logger.info(f"[Object {idx}] LPR completed in {lpr_elapsed:.2f}s")
         except concurrent.futures.TimeoutError:
             lpr_elapsed = time.time() - lpr_start
-            print(f"[Object {idx}] ⚠️  LPR timeout after {lpr_elapsed:.2f}s (track_id={track_id})")
+            logger.warning(f"[Object {idx}] ⚠️  LPR timeout after {lpr_elapsed:.2f}s (track_id={track_id})")
             lpr_results = []
         except Exception as e:
-            print(f"[Object {idx}] LPR error: {e}")
+            logger.error(f"[Object {idx}] LPR error: {e}")
             lpr_results = []
 
-        print(f"[Object {idx}] Waiting for make/model (timeout={mm_timeout:.0f}s)...")
+        logger.info(f"[Object {idx}] Waiting for make/model (timeout={mm_timeout:.0f}s)...")
         try:
             mm_label = f_mm.result(timeout=mm_timeout)
             mm_elapsed = time.time() - mm_start
-            print(f"[Object {idx}] Make/model completed in {mm_elapsed:.2f}s")
+            logger.info(f"[Object {idx}] Make/model completed in {mm_elapsed:.2f}s")
         except concurrent.futures.TimeoutError:
             mm_elapsed = time.time() - mm_start
-            print(f"[Object {idx}] ⚠️  Make/model timeout after {mm_elapsed:.2f}s (track_id={track_id})")
+            logger.warning(f"[Object {idx}] ⚠️  Make/model timeout after {mm_elapsed:.2f}s (track_id={track_id})")
             mm_label = "unknown"
         except Exception as e:
-            print(f"[Object {idx}] Make/model error: {e}")
+            logger.error(f"[Object {idx}] Make/model error: {e}")
             mm_label = "unknown"
 
     total_elapsed = time.time() - start_time
-    print(f"[Object {idx}] Total processing time: {total_elapsed:.2f}s")
+    logger.info(f"[Object {idx}] Total processing time: {total_elapsed:.2f}s")
 
     return {
         "index": idx,
@@ -553,13 +556,13 @@ def build_pipeline(rtsp_url: str) -> Gst.Pipeline:
         pipeline = Gst.parse_launch(pipeline_str)
         if not pipeline.get_by_name("appsink"):
             raise RuntimeError("appsink not in pipeline")
-        print("Using hardware decode pipeline:", pipeline_str)
+        logger.info("Using hardware decode pipeline: %s", pipeline_str)
         return pipeline
     except Exception as e:
-        print(f"Hardware decode failed ({e}), falling back to software decode...")
+        logger.warning(f"Hardware decode failed ({e}), falling back to software decode...")
         pipeline_str = pipeline_template.format(url=rtsp_url, decoder="avdec_h264")
         pipeline = Gst.parse_launch(pipeline_str)
-        print("Using software decode pipeline:", pipeline_str)
+        logger.info("Using software decode pipeline: %s", pipeline_str)
         return pipeline
 
 
@@ -572,13 +575,13 @@ def main():
         daemon=True
     )
     web_thread.start()
-    print(f"[Main] Web server started on http://{WEB_SERVER_HOST}:{WEB_SERVER_PORT}")
+    logger.info(f"[Main] Web server started on http://{WEB_SERVER_HOST}:{WEB_SERVER_PORT}")
 
     # Build and start GStreamer pipeline
     pipeline = build_pipeline(RTSP_URL)
     appsink = pipeline.get_by_name("appsink")
     if appsink is None:
-        print("appsink not found, aborting")
+        logger.error("appsink not found, aborting")
         return
 
     appsink.connect("new-sample", on_new_sample)
@@ -590,33 +593,33 @@ def main():
     # Start pipeline
     ret = pipeline.set_state(Gst.State.PLAYING)
     if ret == Gst.StateChangeReturn.FAILURE:
-        print("ERROR: Failed to start pipeline")
+        logger.error("ERROR: Failed to start pipeline")
         return
     elif ret == Gst.StateChangeReturn.ASYNC:
-        print("Pipeline state change is async, waiting...")
+        logger.info("Pipeline state change is async, waiting...")
         ret = pipeline.get_state(Gst.CLOCK_TIME_NONE)
         if ret[0] == Gst.StateChangeReturn.FAILURE:
-            print("ERROR: Pipeline failed to start")
+            logger.error("ERROR: Pipeline failed to start")
             return
 
-    print("=" * 70)
-    print("🚀 DRIVEWAY VISION WEB INTERFACE READY")
-    print("=" * 70)
-    print(f"📹 Pipeline: PLAYING")
-    print(f"🌐 Web UI: http://localhost:{WEB_SERVER_PORT}")
-    print(f"⌨️  Press Ctrl-C to stop")
-    print("=" * 70)
+    logger.info("=" * 70)
+    logger.info("🚀 DRIVEWAY VISION WEB INTERFACE READY")
+    logger.info("=" * 70)
+    logger.info(f"📹 Pipeline: PLAYING")
+    logger.info(f"🌐 Web UI: http://localhost:{WEB_SERVER_PORT}")
+    logger.info(f"⌨️  Press Ctrl-C to stop")
+    logger.info("=" * 70)
 
     # Use GLib MainLoop
     loop = GLib.MainLoop()
     try:
         loop.run()
     except KeyboardInterrupt:
-        print("\n[Main] Interrupted, shutting down...")
+        logger.info("\n[Main] Interrupted, shutting down...")
     finally:
         terminate.set()
         pipeline.set_state(Gst.State.NULL)
-        print("[Main] Pipeline stopped.")
+        logger.info("[Main] Pipeline stopped.")
 
 
 if __name__ == "__main__":

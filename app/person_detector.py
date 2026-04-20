@@ -4,9 +4,12 @@ Person detection and tracking - detects when people appear in the driveway.
 Tracks people and logs them to history (one entry per track).
 """
 from typing import Dict, List, Optional, Any
+import logging
 import time
 import uuid
 from app.polygon import is_over_driveway
+
+logger = logging.getLogger(__name__)
 
 
 class PersonDetector:
@@ -88,7 +91,7 @@ class PersonDetector:
                     'bbox': bbox,
                     'location': location
                 })
-                print(f"[Person] 🚶 New person #{track_id} detected ({location}) [session: {self.session_id}]")
+                logger.info(f"[Person] 🚶 New person #{track_id} detected ({location}) [session: {self.session_id}]")
 
         # Clean up old tracks
         self._cleanup_old_tracks(current_track_ids)

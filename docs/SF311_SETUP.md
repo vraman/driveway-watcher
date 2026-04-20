@@ -46,9 +46,9 @@ To add debug logging:
 
 ```python
 def _fill_address_fields(self, page):
-    print(f"[DEBUG] Filling address: {self.address}")
+    logger.debug("Filling address: %s", self.address)
     page.get_by_label("Address", exact=False).fill(self.address)
-    print("[DEBUG] Address filled successfully")
+    logger.debug("Address filled successfully")
 ```
 
 ## Adjusting Cooldown

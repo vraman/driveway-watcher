@@ -7,6 +7,7 @@ Combines:
 - Gemma classification: Direct parking status classification from vision model
 """
 from typing import Dict, List, Optional, Tuple, Any
+import logging
 import time
 import numpy as np
 import re
@@ -14,6 +15,8 @@ import uuid
 from app.polygon import is_over_driveway
 from app.email_notifier import EmailNotifier
 from app.sf311_submitter import SF311Submitter
+
+logger = logging.getLogger(__name__)
 
 
 class VehicleTrackState:
@@ -223,7 +226,7 @@ def parse_gemma_parking_classification(scene_description: Optional[str]) -> Dict
         track_id = int(match.group(1))
         status = match.group(2).upper()
         classifications[track_id] = status
-        print(f"[Gemma] Vehicle #{track_id} classified as {status}")
+        logger.info(f"[Gemma] Vehicle #{track_id} classified as {status}")
 
     return classifications
 
@@ -335,7 +338,7 @@ class ParkingDetector:
 
             # Debug: log motion metrics for parked vehicles
             if parking_status['state'] == 'PARKED' or track.state == 'PARKED':
-                print(f"[Parking] 📊 Vehicle #{track_id}: var={parking_status.get('motion_variance', 0):.1f}, "
+                logger.info(f"[Parking] 📊 Vehicle #{track_id}: var={parking_status.get('motion_variance', 0):.1f}, "
                       f"speed={parking_status.get('avg_speed', 0):.1f}, "
                       f"duration={parking_status.get('stationary_duration', 0):.1f}s, "
                       f"gemma={gemma_status}")
@@ -345,7 +348,7 @@ class ParkingDetector:
 
             # Debug: log state transitions
             if prev_state != state:
-                print(f"[Parking] 🔄 Vehicle #{track_id} state transition: {prev_state} → {state}")
+                logger.info(f"[Parking] 🔄 Vehicle #{track_id} state transition: {prev_state} → {state}")
 
             # Track new vehicles and add initial detection with correct state
             # Use session_id + track_id to avoid duplicates across pipeline restarts
@@ -384,7 +387,7 @@ class ParkingDetector:
                     )
 
                 self.tracked_vehicles.add(session_track_id)
-                print(f"[Parking] 👀 New vehicle #{track_id} detected ({location}) in state {state} [session: {self.session_id}]")
+                logger.info(f"[Parking] 👀 New vehicle #{track_id} detected ({location}) in state {state} [session: {self.session_id}]")
 
             # Update track state
             track.state = state
@@ -427,7 +430,7 @@ class ParkingDetector:
                     over_driveway = is_over_driveway(bbox)
                     location = "driveway" if over_driveway else "street"
 
-                    print(f"[Parking] 🚗 Vehicle #{track_id} PARKED ({location})")
+                    logger.info(f"[Parking] 🚗 Vehicle #{track_id} PARKED ({location})")
 
                     # Track ALL parked vehicles in web UI history
                     if self.detection_callback:
@@ -448,7 +451,7 @@ class ParkingDetector:
                     if over_driveway:
                         # Send email notification
                         if self.email_notifier:
-                            print(f"[Parking] 🚨 Vehicle #{track_id} is PARKED over driveway - sending email")
+                            logger.info(f"[Parking] 🚨 Vehicle #{track_id} is PARKED over driveway - sending email")
                             self.email_notifier.send_notification(
                                 track_id=track_id,
                                 state='PARKED',
@@ -459,7 +462,7 @@ class ParkingDetector:
 
                         # Submit SF311 report
                         if self.sf311_submitter:
-                            print(f"[Parking] 📋 Vehicle #{track_id} is PARKED over driveway - submitting SF311 report")
+                            logger.info(f"[Parking] 📋 Vehicle #{track_id} is PARKED over driveway - submitting SF311 report")
                             self.sf311_submitter.submit_report(
                                 track_id=track_id,
                                 bbox=bbox,
@@ -473,7 +476,7 @@ class ParkingDetector:
                 if prev_state == 'MOVING':
                     over_driveway = is_over_driveway(bbox)
                     location = "driveway" if over_driveway else "street"
-                    print(f"[Parking] 🚙 Vehicle #{track_id} is PARKING (slowing down) at {location}")
+                    logger.info(f"[Parking] 🚙 Vehicle #{track_id} is PARKING (slowing down) at {location}")
 
                     # Extract vehicle data for parking vehicles
                     make_model = None
@@ -505,7 +508,7 @@ class ParkingDetector:
 
                     # Send notification for vehicles slowing down over driveway
                     if over_driveway and self.email_notifier:
-                        print(f"[Parking] ⚠️  Vehicle #{track_id} is PARKING over driveway - sending notification")
+                        logger.warning(f"[Parking] ⚠️  Vehicle #{track_id} is PARKING over driveway - sending notification")
                         self.email_notifier.send_notification(
                             track_id=track_id,
                             state='PARKING',
@@ -525,7 +528,7 @@ class ParkingDetector:
                 # Vehicle is moving - check if it departed
                 if prev_state == 'PARKED':
                     duration = track.time_stationary()
-                    print(f"[Parking] 🚙 Vehicle #{track_id} departed after {duration:.1f}s")
+                    logger.info(f"[Parking] 🚙 Vehicle #{track_id} departed after {duration:.1f}s")
                 track.parking_start_time = None
 
         # Clean up tracks that are no longer visible
@@ -686,7 +689,7 @@ class ParkingDetector:
                     to_remove.append(track_id)
                     if track.state == 'PARKED':
                         duration = track.time_stationary()
-                        print(f"[Parking] Vehicle #{track_id} left (was parked {duration:.1f}s)")
+                        logger.info(f"[Parking] Vehicle #{track_id} left (was parked {duration:.1f}s)")
 
         for track_id in to_remove:
             del self.tracks[track_id]

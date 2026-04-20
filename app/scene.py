@@ -1,8 +1,11 @@
 from PIL import Image
+import logging
 import torch
 from transformers import AutoModelForCausalLM, AutoProcessor, BlipProcessor, BlipForConditionalGeneration
 import cv2
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # Cache BLIP model and processor at module level (lazy-loaded)
 _cached_blip_processor = None
@@ -14,12 +17,12 @@ def _get_blip_model():
     global _cached_blip_processor, _cached_blip_model, _cached_blip_device
 
     if _cached_blip_model is None:
-        print("Initializing BLIP model (one-time setup)...")
+        logger.info("Initializing BLIP model (one-time setup)...")
         _cached_blip_device = "mps" if torch.backends.mps.is_available() else "cpu"
         _cached_blip_processor = BlipProcessor.from_pretrained("Salesforce/blip-image-captioning-base", use_fast=True)
         _cached_blip_model = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captioning-base")
         _cached_blip_model.to(_cached_blip_device)
-        print("BLIP model loaded.")
+        logger.info("BLIP model loaded.")
 
     return _cached_blip_processor, _cached_blip_model, _cached_blip_device
 
@@ -47,14 +50,14 @@ def _get_gemma_model():
     global _cached_gemma_processor, _cached_gemma_model, _cached_gemma_device
 
     if _cached_gemma_model is None:
-        print("Initializing Gemma model (one-time setup)...")
+        logger.info("Initializing Gemma model (one-time setup)...")
         MODEL_NAME = "google/gemma-3-4b-it"  # or a local 7B variant
         _cached_gemma_device = "mps" if torch.backends.mps.is_available() else "cpu"
 
         _cached_gemma_processor = AutoProcessor.from_pretrained(MODEL_NAME)
         _cached_gemma_model = AutoModelForCausalLM.from_pretrained(MODEL_NAME, device_map="auto")
         _cached_gemma_model.to(_cached_gemma_device)
-        print("Gemma model loaded.")
+        logger.info("Gemma model loaded.")
 
     return _cached_gemma_processor, _cached_gemma_model, _cached_gemma_device
 

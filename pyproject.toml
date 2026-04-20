@@ -1,7 +1,7 @@
 [project]
 name = "driveway-watcher"
 version = "0.1.0"
-description = "Add your description here"
+description = "Detects vehicles blocking your driveway and files SF311 reports automatically"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -2,22 +2,10 @@
 
 > **Experimental** -- This is a personal project under active development. Expect rough edges.
 
-AI-powered real-time driveway monitoring system. Detects vehicles parking in your driveway, identifies make/model and license plate, and can automatically file SF311 blocked-driveway reports with human-in-the-loop approval.
-
-## Screenshots
-
-### Live feed with real-time detection
-> YOLO bounding boxes, license plate reads, vehicle make/model classification, and Gemma scene description overlaid on the camera stream.
-
-![Live feed](screenshots/live-view.png)
-
-### Detection history
-> Each detection is logged with a thumbnail, make/model, plate number, and parking state.
-
-![Detection history](screenshots/detection-history.png)
+Watches a driveway RTSP camera, detects parked vehicles with YOLO, identifies make/model and license plate, and can automatically file SF311 blocked-driveway reports with human-in-the-loop approval.
 
 ### Approval workflow
-> When a vehicle parks in the driveway, you can approve or reject an SF311 report from the mobile UI.
+> When a vehicle parks in the driveway, the PWA shows the detection with make/model, scene description, and Approve / Reject buttons. On approval, the SF311 report is filed automatically.
 
 ![Approval workflow](screenshots/approval-cards.png)
 

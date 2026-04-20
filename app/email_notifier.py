@@ -2,6 +2,7 @@
 Email notification system for parking events.
 """
 import smtplib
+import logging
 import os
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -10,6 +11,8 @@ from typing import Optional
 import time
 from datetime import datetime
 import cv2
+
+logger = logging.getLogger(__name__)
 
 
 class EmailNotifier:
@@ -50,14 +53,14 @@ class EmailNotifier:
         email_enabled = os.getenv('EMAIL_ENABLED', 'true').lower() == 'true'
 
         if not email_enabled:
-            print("[EmailNotifier] Email notifications DISABLED via EMAIL_ENABLED=false")
+            logger.info("[EmailNotifier] Email notifications DISABLED via EMAIL_ENABLED=false")
             self.enabled = False
         elif not all([self.sender_email, self.sender_password, self.recipient_email]):
-            print("[EmailNotifier] WARNING: Email credentials not configured. Set SENDER_EMAIL, SENDER_PASSWORD, RECIPIENT_EMAIL environment variables.")
+            logger.warning("[EmailNotifier] WARNING: Email credentials not configured. Set SENDER_EMAIL, SENDER_PASSWORD, RECIPIENT_EMAIL environment variables.")
             self.enabled = False
         else:
             self.enabled = True
-            print(f"[EmailNotifier] Initialized. Will send to {self.recipient_email}")
+            logger.info(f"[EmailNotifier] Initialized. Will send to {self.recipient_email}")
 
     def should_notify(self, track_id: int) -> bool:
         """
@@ -130,7 +133,7 @@ class EmailNotifier:
                     _, img_encoded = cv2.imencode('.jpg', frame_copy)
                     img_bytes = img_encoded.tobytes()
                 except Exception as e:
-                    print(f"[EmailNotifier] Failed to process image: {e}")
+                    logger.error(f"[EmailNotifier] Failed to process image: {e}")
 
             # Build HTML body with embedded image
             scene_html = ""
@@ -190,7 +193,7 @@ class EmailNotifier:
                     image.add_header('Content-Disposition', 'inline', filename=f'vehicle_{track_id}.jpg')
                     msg.attach(image)
                 except Exception as e:
-                    print(f"[EmailNotifier] Failed to attach image: {e}")
+                    logger.error(f"[EmailNotifier] Failed to attach image: {e}")
 
             # Send email
             with smtplib.SMTP(self.smtp_server, self.smtp_port) as server:
@@ -200,11 +203,11 @@ class EmailNotifier:
 
             # Update last notification time
             self.last_notification[track_id] = time.time()
-            print(f"[EmailNotifier] ✉️  Sent notification for vehicle #{track_id} ({state})")
+            logger.info(f"[EmailNotifier] ✉️  Sent notification for vehicle #{track_id} ({state})")
             return True
 
         except Exception as e:
-            print(f"[EmailNotifier] Failed to send email: {e}")
+            logger.error(f"[EmailNotifier] Failed to send email: {e}")
             return False
 
     def cleanup_old_tracks(self, current_track_ids: set):
